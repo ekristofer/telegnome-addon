@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1-beta1
+
+Test build: guild chat the game saved while you were offline
+- `/tg guildlog` shows what the game has saved for your guild chat: how many messages, the oldest and newest, and the last three.
+- `/tg guildlog more` asks the server for older messages. Run `/tg guildlog` again a few seconds later.
+- `/tg guildlog import` copies the saved messages into Telegnome's Guild chat with their real times (it follows Guild if you don't already). Messages Telegnome already caught live, or copied before, are skipped.
+- Nothing happens on its own yet; if this works, a later version can load the history on login.
+
 ## 1.0.0
 
 Two tabs: Chats and Lobby

@@ -1245,6 +1245,8 @@ SlashCmdList.TELEGNOME = function(input)
         if s.recruiting then TG.Requests:OpenPanel(nil, "requests") end
     elseif cmd == "whatsnew" then
         TG.Help:ShowWhatsNew()
+    elseif cmd == "guildlog" or verb == "guildlog" then -- test: guild chat the game saved while you were away
+        TG.GuildLog:Command(verb == "guildlog" and rest or "")
     elseif cmd == "names" then -- not in the help: what the game says the people in your group are called
         TG:PrintGroupNames()
     elseif cmd == "dnd" then
