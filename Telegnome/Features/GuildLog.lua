@@ -1,9 +1,11 @@
--- Telegnome: guild chat history saved by the game (test, 1.0.1).
+-- Telegnome: guild chat history saved by the game (1.0.1).
 -- Guild chat is a "club" stream; the game keeps its messages on the server, also while you're offline.
 --   /tg guildlog          what the game has saved: streams, how many messages, oldest and newest
---   /tg guildlog more     asks the server for older messages (they arrive a moment later)
---   /tg guildlog import   copies the saved messages into Telegnome's Guild chat (follows Guild if needed)
--- Nothing runs on its own yet. Every game call is wrapped in pcall, so a missing API only prints a line.
+--   /tg guildlog more     asks the server for one page of older messages (they arrive a moment later)
+--   /tg guildlog load     pages back until it reaches what Telegnome has (7 days at most), then reports
+--   /tg guildlog import   loads like that, then copies the messages into Telegnome's Guild chat
+-- On login and reload it loads and imports by itself when you follow Guild (setting guildHistory).
+-- Every game call is wrapped in pcall, so a missing API only prints a line.
 
 local _, ns = ...
 local TG = ns.TG
@@ -90,7 +92,7 @@ function L:Report()
     local msgs, nRanges = self:Messages(clubId, streamId)
     say("  using stream %s: %d message range(s), %d message(s) downloaded", tostring(streamId), nRanges, #msgs)
     if #msgs == 0 then
-        say("  Nothing yet. Try /tg guildlog more, wait a few seconds and run /tg guildlog again.")
+        say("  Nothing yet. Try /tg guildlog load.")
         return
     end
     say("  oldest %s, newest %s", date("%Y-%m-%d %H:%M", stamp(msgs[1])), date("%Y-%m-%d %H:%M", stamp(msgs[#msgs])))
@@ -102,22 +104,128 @@ function L:Report()
     end
 end
 
+-- One page: up to 100 messages older than the oldest one downloaded so far. The game answers with
+-- CLUB_MESSAGE_HISTORY_RECEIVED; when it already has them it returns true and sends nothing.
+function L:RequestPage(clubId, streamId)
+    if C_Club.FocusStream then pcall(C_Club.FocusStream, clubId, streamId) end
+    local msgs = self:Messages(clubId, streamId)
+    local oldest = msgs[1] and msgs[1].messageId or nil
+    local ok, res = call(C_Club.RequestMoreMessagesBefore, clubId, streamId, oldest, 100)
+    return ok, res, #msgs
+end
+
 function L:RequestMore()
     local clubId, streamId, err = self:Find()
     if err then say("Guild log: %s", err) return end
-    if C_Club.FocusStream then pcall(C_Club.FocusStream, clubId, streamId) end
-    local ok, res = call(C_Club.RequestMoreMessagesBefore, clubId, streamId, nil, 100)
-    say("Guild log: asked for older messages (%s). Run /tg guildlog in a few seconds.",
-        ok and tostring(res) or ("failed: " .. tostring(res)))
+    local ok, res, n = self:RequestPage(clubId, streamId)
+    say("Guild log: asked for 100 messages before the oldest of %d (%s). Run /tg guildlog in a few seconds.",
+        n, ok and tostring(res) or ("failed: " .. tostring(res)))
 end
+
+L.MAX_PAGES = 15     -- up to about 1500 messages per load
+L.MAX_DAYS = 7       -- never page back further than this
+
+-- Pages back until the saved messages reach what Telegnome already has (or MAX_DAYS / MAX_PAGES), then
+-- copies them in. verbose prints each step; otherwise it only prints if something was copied.
+function L:Load(verbose, done)
+    if self.loading then if verbose then say("Guild log: already loading.") end return end
+    local clubId, streamId, err = self:Find()
+    if err then
+        if verbose then say("Guild log: %s", err) end
+        return false
+    end
+    local th = TG.db.threads[KEY]
+    local have = 0
+    if th then
+        for _, m in ipairs(th.msgs) do
+            if not m.sys and (m.t or 0) > have then have = m.t end
+        end
+    end
+    local floor = time() - self.MAX_DAYS * 86400
+    local stopAt = math.max(have - 60, floor)
+    local job = { clubId = clubId, streamId = streamId, pages = 0, last = -1, verbose = verbose, done = done }
+    self.loading = job
+
+    local function finish(why)
+        if self.loading ~= job then return end
+        self.loading = nil
+        local msgs = self:Messages(clubId, streamId)
+        if verbose then
+            say("Guild log: %d message(s) after %d page(s) (%s).", #msgs, job.pages, why)
+        end
+        if job.done then job.done(msgs) end
+    end
+
+    local step
+    step = function()
+        if self.loading ~= job then return end
+        local msgs = self:Messages(clubId, streamId)
+        local n = #msgs
+        if n > 0 and stamp(msgs[1]) <= stopAt then return finish("reached the messages you already have") end
+        if n == job.last then return finish("no older messages") end
+        if job.pages >= self.MAX_PAGES then return finish("page limit") end
+        job.last = n
+        job.pages = job.pages + 1
+        local ok, already = self:RequestPage(clubId, streamId)
+        if not ok then return finish("request failed") end
+        if verbose then say("  page %d: %d message(s) so far", job.pages, n) end
+        local page = job.pages
+        job.waiting = page
+        if already then
+            C_Timer.After(0, step)
+        else
+            -- the answer comes as an event; if it never does, carry on after 5 seconds
+            C_Timer.After(5, function()
+                if self.loading == job and job.waiting == page then job.waiting = nil step() end
+            end)
+        end
+    end
+    job.step = step
+    step()
+    return true
+end
+
+function L:OnHistory(clubId, streamId)
+    local job = self.loading
+    if job and job.clubId == clubId and job.streamId == streamId and job.waiting then
+        job.waiting = nil
+        C_Timer.After(0.2, job.step)
+    end
+end
+
+-- On login and reload, when you follow Guild: load what was said while you were away.
+function L:AutoLoad()
+    local s = TG.db and TG.db.settings
+    if not (s and s.guildHistory ~= false and TG.db.threads[KEY]) then return end
+    local started = self:Load(false, function() self:Import(true) end)
+    if started == false and not self.retried then
+        self.retried = true
+        self.waitStreams = true -- streams not loaded yet: try again on CLUB_STREAMS_LOADED
+    end
+end
+
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+pcall(ev.RegisterEvent, ev, "CLUB_MESSAGE_HISTORY_RECEIVED")
+pcall(ev.RegisterEvent, ev, "CLUB_STREAMS_LOADED")
+ev:SetScript("OnEvent", function(_, event, a, b, c)
+    if event == "PLAYER_ENTERING_WORLD" then
+        if a or b then C_Timer.After(5, function() L:AutoLoad() end) end -- initial login or reload
+    elseif event == "CLUB_MESSAGE_HISTORY_RECEIVED" then
+        L:OnHistory(a, b)
+    elseif event == "CLUB_STREAMS_LOADED" and L.waitStreams then
+        L.waitStreams = nil
+        C_Timer.After(1, function() L:AutoLoad() end)
+    end
+end)
 
 -- Copies the saved messages into the Guild chat with their real times. Skips ones already copied
 -- (by message id) and ones Telegnome caught live (same sender and text within a minute).
-function L:Import()
+function L:Import(quiet)
     local clubId, streamId, err = self:Find()
-    if err then say("Guild log: %s", err) return end
+    if err then if not quiet then say("Guild log: %s", err) end return end
     local msgs = self:Messages(clubId, streamId)
-    if #msgs == 0 then say("Guild log: nothing downloaded yet. Try /tg guildlog more first.") return end
+    if #msgs == 0 then if not quiet then say("Guild log: nothing downloaded yet.") end return end
 
     if not TG.db.threads[KEY] then TG.Channels:Follow("GUILD") end
     local th = TG.db.threads[KEY]
@@ -157,7 +265,10 @@ function L:Import()
     local max = TG.db.settings.maxPerThread or 200
     while #th.msgs > max do table.remove(th.msgs, 1) end
 
-    say("Guild log: copied %d of %d saved message(s) into Guild.", added, #msgs)
+    if not quiet or added > 0 then
+        say("Guild log: copied %d of %d saved message(s) into Guild.", added, #msgs)
+    end
+    if added == 0 then return end
     TG.UI:OnThreadUpdated(KEY, false)
     TG:RefreshUnread()
 end
@@ -165,6 +276,7 @@ end
 function L:Command(arg)
     arg = (arg or ""):lower()
     if arg == "more" then self:RequestMore()
-    elseif arg == "import" then self:Import()
+    elseif arg == "load" then self:Load(true, function() self:Report() end)
+    elseif arg == "import" then self:Load(true, function() self:Import() end)
     else self:Report() end
 end
