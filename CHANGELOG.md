@@ -11,7 +11,8 @@ Notifier
 Lobby
 - In a conversation in the Lobby, the button at the top is now "Back to Lobby" (was "All requests"). It's greyed out on the Lobby page itself.
 - Cards are now in the order people first whispered, so they stay in place when someone writes again. Settings > Lobby > Order the cards by: First message (default) or Latest message.
-- The Check button on LFM cards is now called /who.
+- The Check button on LFM cards is now called /who, and it also shows where the person is: the zone appears on the card (dimmer, with its age, after 10 minutes).
+- The top line of a card (zone, note, role) is shortened with "..." so it never runs under the buttons, also with long two-part names or a narrow window.
 - Business cards show the name and class only: no level and no /who, since they don't matter for a customer.
 - Hover your ad in Business to read all of it (the box only fits one line), with how many of the 255 characters it uses.
 - Raid target icons ({rt1} to {rt8}, {star}, {skull} and so on) show as the icons in the pop-up and in your conversations, instead of the code.

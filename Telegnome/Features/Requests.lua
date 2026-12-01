@@ -319,13 +319,19 @@ function R:OnWhoList()
         if th and type(name) == "string" and (Ambiguate and Ambiguate(name, "short") or name):lower() == w.name then
             if type(info.level) == "number" and info.level > 0 then th.level = info.level end
             if type(info.filename) == "string" and info.filename ~= "" then th.class = info.filename end
+            -- where they are, like shift-clicking a name in chat (kept with the time, since it changes)
+            if type(info.area) == "string" and info.area ~= "" then
+                th.area, th.areaT = info.area, time()
+            end
             found = true
-            self.checkNote = ("%s: %s."):format(Ambiguate and Ambiguate(th.name, "short") or th.name, R.Describe(th))
+            self.checkNote = ("%s: %s%s."):format(Ambiguate and Ambiguate(th.name, "short") or th.name,
+                R.Describe(th), th.area and (" - in " .. th.area) or "")
             break
         end
     end
     self:EndWho()
     if th and not found then
+        th.area, th.areaT = nil, nil -- offline: where they were no longer says anything
         local short = Ambiguate and Ambiguate(th.name, "short") or th.name
         self.checkNote = ("%s wasn't found - probably offline."):format(short)
         TG:Print(self.checkNote)
@@ -842,7 +848,8 @@ local function createRow(parent, i)
     row.lookup = S.Button(row, "/who", 56, 24)
     row.lookup:SetPoint("RIGHT", row.reply, "LEFT", -6, 0)
     row.lookup:SetScript("OnClick", function() if row.key then R:LookUp(row.key) end end)
-    S.Tooltip(row.lookup, "/who", "Asks the game for this player's level and class. Use it when "
+    S.Tooltip(row.lookup, "/who", "Asks the game for this player's level, class and where they are (the zone shows "
+        .. "on the card). Use it when you want to know where they are, or when "
         .. "the level is missing or looks wrong. The game only answers every few seconds: the button counts "
         .. "down until you can ask again.")
 
@@ -872,6 +879,7 @@ local function createRow(parent, i)
     row.extra = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     row.extra:SetPoint("LEFT", row.class, "RIGHT", 8, 0)
     row.extra:SetTextColor(S.DIM[1], S.DIM[2], S.DIM[3])
+    row.extra:SetWordWrap(false)
 
     row.unread = S.Pill(row, 16)
     row.unread:SetPoint("LEFT", row.extra, "RIGHT", 8, 0)
@@ -1378,8 +1386,50 @@ local function classText(th)
     return class or "", c and (c.r or 1) or 0.85, c and (c.g or 1) or 0.82, c and (c.b or 1) or 0.75
 end
 
+-- The zone from /who: grey while it's fresh, dimmer with its age after 10 minutes. nil before any /who.
+function R.AreaText(th, now)
+    if not th.area then return nil end
+    local age = (now or time()) - (th.areaT or 0)
+    local zone = th.area:gsub("|", "||")
+    if age < 600 then return "|cffaaaaaa" .. zone .. "|r" end
+    local mins = math.floor(age / 60)
+    local ago = mins < 60 and (mins .. " min ago") or (math.floor(mins / 60) .. " h ago")
+    return ("|cff666666%s (%s)|r"):format(zone, ago)
+end
+
+-- The top line (name, level, class, then zone, note and role) must stop before the buttons: the extra part is
+-- shortened with "..." to the room that's left, and hidden when there's hardly any. A long two-part name,
+-- a zone and a note in a narrow window would otherwise run under the buttons.
+function R.FitExtra(row, leftmost, hasUnread)
+    local fs = row.extra
+    fs:SetWidth(0) -- measure the whole text first
+    local rowLeft, stop, start = row:GetLeft(), leftmost and leftmost:GetLeft(), fs:GetLeft()
+    if type(rowLeft) ~= "number" or type(stop) ~= "number" or type(start) ~= "number" then
+        -- not laid out yet (the Lobby just opened): try once more on the next frame
+        if not row.fitRetry then
+            row.fitRetry = true
+            C_Timer.After(0, function()
+                if row:IsShown() then R.FitExtra(row, leftmost, hasUnread) end
+                row.fitRetry = nil
+            end)
+        end
+        return
+    end
+    local room = stop - start - 10 - (hasUnread and 26 or 0)
+    local full = tonumber(fs:GetStringWidth()) or 0
+    if room < 24 then
+        fs:SetWidth(1)
+        fs:SetAlpha(0)
+    else
+        fs:SetAlpha(1)
+        if full > room then fs:SetWidth(room) end
+    end
+end
+
 local function extraText(th, key)
     local extra = {}
+    local area = R.AreaText(th)
+    if area then extra[#extra + 1] = area end
     local note = TG.Social:GetNote(key)
     if note then
         local short = TG.Utf8Left(note, 32)
@@ -1506,6 +1556,7 @@ function R:FillRows()
             end
             row.text:SetPoint("RIGHT", leftmost, "LEFT", -10, 0)
             row:Show()
+            R.FitExtra(row, leftmost, (th.unread or 0) > 0)
         else
             row.key = nil
             row:Hide()

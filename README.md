@@ -118,7 +118,7 @@ List yourself or your group in the group finder (alone, or as the leader) and LF
 - Quick replies can use `{name}`, `{class}` and `{level}`, which are filled in for the person you answer.
 - **Invite** invites them to your group; **x** dismisses the request; clicking the row opens the conversation.
 - Cards are in the order people first whispered (Settings > Lobby can switch to the latest message first). Business cards show only the name and class.
-- The level is read from the whisper ("70 mage", "lvl 45") or from their group finder application. **/who** looks the player up, also when a level looks wrong; the game only answers every few seconds, so the button counts down until you can ask again.
+- The level is read from the whisper ("70 mage", "lvl 45") or from their group finder application. **/who** looks the player up, also when a level looks wrong, and shows the zone they are in on the card; the game only answers every few seconds, so the button counts down until you can ask again.
 - Click the star in a request's conversation to keep that person - they move to Pinned in Chats.
 - **Decline all** sends your decline message to everyone still on the list and takes them off it. People you invited or who are in your group stay.
 - **Clear all** removes the remaining requests.
