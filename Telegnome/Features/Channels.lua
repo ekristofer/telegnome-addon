@@ -120,13 +120,17 @@ function C:Follow(ctype, cname)
     th.msgs[#th.msgs + 1] = { t = time(), sys = true, text = "Following " .. name .. ". New messages will show up here." }
     UI:RefreshList()
     TG:RefreshUnread()
-    -- Guild: bring in what the game saved from the last few days
-    if ctype == "GUILD" and TG.GuildLog then TG.GuildLog:OnFollow() end
+    -- Guild and Officer: bring in what the game saved from the last few days
+    if (ctype == "GUILD" or ctype == "OFFICER") and TG.GuildLog then TG.GuildLog:OnFollow(ctype) end
     return key
 end
 
 function C:Unfollow(key)
     if self:IsFollowedKey(key) then TG:DeleteThread(key) end
+    if TG.GuildLog then
+        if key == C.KeyForType("GUILD") then TG.GuildLog:Cancel("GUILD") end
+        if key == C.KeyForType("OFFICER") then TG.GuildLog:Cancel("OFFICER") end
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -373,7 +377,7 @@ function C:OnEvent(event, ...)
     if followed then
         TG:AddMessage(key, { kind = "CHANNEL" }, outgoing, text, {
             from = from, cls = cls, alert = (not outgoing) and C.MatchKeyword(text, TG.db.threads[key]) or nil,
-            cid = event == "CHAT_MSG_GUILD" and TG.GuildLog and TG.GuildLog.LiveId() or nil,
+            cid = (event == "CHAT_MSG_GUILD" or event == "CHAT_MSG_OFFICER") and TG.GuildLog and TG.GuildLog.LiveId() or nil,
         })
     end
     -- filtered copies: messages with their words, and what you sent from that copy
@@ -595,8 +599,12 @@ function C:CreatePanel()
         c.ctype = b.id
         c:SetScript("OnClick", function(s)
             local key = C.KeyForType(b.id)
-            if s:GetChecked() then C:Follow(b.id) else C:Unfollow(key) end
+            -- the panel always refreshes (so Pop-up turns on), even if following hits an error
+            local ok, e = pcall(function()
+                if s:GetChecked() then C:Follow(b.id) else C:Unfollow(key) end
+            end)
             C:RefreshPanel()
+            if not ok then geterrorhandler()(e) end
         end)
         self.builtinChecks[i] = c
 

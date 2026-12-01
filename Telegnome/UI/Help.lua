@@ -30,7 +30,8 @@ H.TEXT = {
         .. "- + Follow channel picks which ones. Add a filtered copy to see only messages with certain words, "
         .. "like Trade with \"LFW\".\n"
         .. "- Right-click a channel for pop-ups, the unread count, alert words and renaming.\n"
-        .. "- Alert words pop up even when the channel's pop-ups are off, and are picked out in gold." },
+        .. "- Alert words pop up even when the channel's pop-ups are off, and are picked out in gold.\n"
+        .. "- Guild and Officer also get what was said while you were offline, when you log in." },
     groups = { "Group chats", "Private chat rooms for you and your friends. Everyone in the group needs "
         .. "Telegnome.\n\n"
         .. "- + New group creates one and gives you an invite code like sprocket-whistle-gizmo-427.\n"

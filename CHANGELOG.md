@@ -1,14 +1,16 @@
 # Changelog
 
-## 1.0.1
+## 1.1.0
 
-Guild chat saved while you were offline
-- When you follow Guild, Telegnome loads the guild chat the game saved while you were away, on login and reload, and adds it to your Guild chat with the real times. It pages back until it reaches what you already have, at most 7 days.
-- A pop-up says how many guild messages you missed, and they count as unread. Click it to open Guild.
-- When you start following Guild, the last 7 days of saved guild chat are loaded straight away (no pop-up).
-- Messages already in your Guild chat are never added twice: live messages remember the game's message id, and the same sender and text within 10 minutes counts as the same message.
-- Copies left by the 1.0.1 test builds are removed once on login (`/tg guildlog dedupe` does it by hand).
-- `/tg guildlog` shows what the game has saved. `/tg guildlog load` pages back and reports, `/tg guildlog import` pages back and copies the messages in, `/tg guildlog more` asks for one older page.
+Guild and Officer chat saved while you were offline
+- When you follow Guild or Officer, Telegnome loads the chat the game saved while you were away, on login and reload, and adds it with the real times. It pages back until it reaches what you already have, at most 7 days.
+- One pop-up after login says how many messages you missed in Guild and Officer (your own don't count), and they count as unread. Click it to open the chat. With pop-ups off you get a chat line instead.
+- When you start following Guild or Officer, the last 7 days of saved chat are loaded straight away (no pop-up).
+- Officer chat is only loaded if your rank can read it.
+- Messages already in the chat are never added twice: live messages remember the game's message id, and the same sender and text within 10 minutes counts as the same message.
+- Copies left by the 1.0.1 test builds are removed once on login.
+- `/tg guildlog [officer]` shows what the game has saved, and `load`, `import`, `more` and `dedupe` (for example `/tg guildlog import officer`) are there for troubleshooting.
+- Fixed: after ticking a chat type in Followed channels, its Pop-up box sometimes stayed greyed out.
 
 ## 1.0.0
 

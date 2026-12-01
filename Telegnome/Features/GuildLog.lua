@@ -1,20 +1,25 @@
--- Telegnome: guild chat history saved by the game (1.0.1).
--- Guild chat is a "club" stream; the game keeps its messages on the server, also while you're offline.
---   /tg guildlog          what the game has saved: streams, how many messages, oldest and newest
---   /tg guildlog more     asks the server for one page of older messages (they arrive a moment later)
---   /tg guildlog load     pages back until it reaches what Telegnome has (7 days at most), then reports
---   /tg guildlog import   loads like that, then copies the messages into Telegnome's Guild chat
---   /tg guildlog dedupe   removes copies of the same message
--- On login and reload it loads and imports by itself when you follow Guild (setting guildHistory),
--- and says how many guild messages you missed. Following Guild loads the last 7 days quietly.
+-- Telegnome: guild and officer chat saved by the game (1.1.0).
+-- Guild and Officer chat are "club" streams; the game keeps their messages on the server, also while you're
+-- offline. When you follow Guild or Officer, Telegnome loads what was said while you were away on login and
+-- reload (one pop-up says how many you missed), and the last 7 days when you start following.
+--   /tg guildlog [officer]          what the game has saved: streams, how many messages, oldest and newest
+--   /tg guildlog more [officer]     asks the server for one page of older messages
+--   /tg guildlog load [officer]     pages back until it reaches what Telegnome has (7 days at most), then reports
+--   /tg guildlog import [officer]   loads like that, then copies the messages into Telegnome
+--   /tg guildlog dedupe [officer]   removes copies of the same message
 -- Every game call is wrapped in pcall, so a missing API only prints a line.
 
 local _, ns = ...
 local TG = ns.TG
-local L = {}
+local L = { loading = {} }
 TG.GuildLog = L
 
-local KEY = "C:GUILD"
+-- The two streams: ctype is the chat type Telegnome follows, stream the club stream type.
+L.KINDS = {
+    GUILD = { key = "C:GUILD", stream = "Guild", streamNum = 1, label = "Guild" },
+    OFFICER = { key = "C:OFFICER", stream = "Officer", streamNum = 2, label = "Officer" },
+}
+L.ORDER = { "GUILD", "OFFICER" }
 
 local function say(fmt, ...)
     TG:Print(fmt:format(...))
@@ -25,10 +30,11 @@ local function call(fn, ...)
     return pcall(fn, ...)
 end
 
--- %.0f keeps every digit of the epoch (microseconds); tostring would round it.
+-- %.0f keeps every digit of the epoch (microseconds) and the position; tostring would round them, and
+-- %d only takes small whole numbers in the game's Lua (the position is about 10^14).
 local function msgKey(id)
     if not (id and id.epoch) then return nil end
-    return ("%.0f:%d"):format(id.epoch, id.position or 0)
+    return ("%.0f:%.0f"):format(id.epoch, id.position or 0)
 end
 L.MsgKey = msgKey
 
@@ -38,7 +44,7 @@ local function norm(name)
     return (name:gsub("%-.*$", ""):gsub("%s", ""):lower())
 end
 
--- The club message id of the guild line that just arrived (called from the CHAT_MSG_GUILD handler),
+-- The club message id of the guild or officer line that just arrived (called from the chat event handler),
 -- so a message caught live and the same message loaded later are recognised as one.
 function L.LiveId()
     if not (C_Club and C_Club.GetInfoFromLastCommunityChatLine) then return nil end
@@ -53,10 +59,15 @@ local function isDup(a, b)
         and (not a.from or not b.from or norm(a.from) == norm(b.from))
 end
 
--- Removes copies of the same guild message (left by earlier test builds): a loaded copy of a message
--- that is already there, live or loaded. Returns how many were removed.
+local function kindOf(kind)
+    return L.KINDS[kind or "GUILD"] and (kind or "GUILD") or "GUILD"
+end
+
+-- Removes copies of the same message (left by earlier test builds): a loaded copy of a message that is
+-- already there, live or loaded. Returns how many were removed.
 function L:Dedupe(th)
-    th = th or TG.db.threads[KEY]
+    if type(th) == "string" then th = TG.db.threads[self.KINDS[kindOf(th)].key] end
+    th = th or TG.db.threads[self.KINDS.GUILD.key]
     if not th then return 0 end
     local keep, removed = {}, 0
     for _, m in ipairs(th.msgs) do
@@ -86,8 +97,9 @@ local function classFile(classID)
     end
 end
 
--- The guild club and its main (not officer) stream.
-function L:Find()
+-- The guild club and the stream for this kind. Officer chat is only there for officers.
+function L:Find(kind)
+    local k = self.KINDS[kindOf(kind)]
     if not C_Club then return nil, nil, "C_Club isn't available." end
     local ok, clubId = call(C_Club.GetGuildClubId)
     if not ok or not clubId then return nil, nil, "No guild club (not in a guild, or not loaded yet)." end
@@ -95,13 +107,12 @@ function L:Find()
     if not ok2 or type(streams) ~= "table" or #streams == 0 then
         return clubId, nil, "The guild club has no streams yet.", streams
     end
-    local guildType = Enum and Enum.ClubStreamType and Enum.ClubStreamType.Guild
-    local pick
+    local want = Enum and Enum.ClubStreamType and Enum.ClubStreamType[k.stream] or k.streamNum
     for _, st in ipairs(streams) do
-        if guildType and st.streamType == guildType then pick = st break end
+        if st.streamType == want then return clubId, st.streamId, nil, streams end
     end
-    pick = pick or streams[1]
-    return clubId, pick.streamId, nil, streams
+    if kindOf(kind) == "GUILD" then return clubId, streams[1].streamId, nil, streams end
+    return clubId, nil, "No " .. k.label .. " stream (only officers can read it).", streams
 end
 
 -- Every downloaded message in the stream, oldest first.
@@ -127,9 +138,12 @@ local function stamp(m)
     return math.floor((m.messageId.epoch or 0) / 1000000)
 end
 
-function L:Report()
-    local clubId, streamId, err, streams = self:Find()
-    say("Guild log: club %s", tostring(clubId))
+function L:Report(kind)
+    kind = kindOf(kind)
+    local label = self.KINDS[kind].label
+    local clubId, streamId, err, streams = self:Find(kind)
+    say("Guild log (%s): club %s%s", label, tostring(clubId), self.loading[kind] and " (loading now)" or "")
+    if self["last" .. kind] then say("  last load: %s", self["last" .. kind]) end
     if type(streams) == "table" then
         for _, st in ipairs(streams) do
             say("  stream %s \"%s\" type %s", tostring(st.streamId), tostring(st.name), tostring(st.streamType))
@@ -139,7 +153,7 @@ function L:Report()
     local msgs, nRanges = self:Messages(clubId, streamId)
     say("  using stream %s: %d message range(s), %d message(s) downloaded", tostring(streamId), nRanges, #msgs)
     if #msgs == 0 then
-        say("  Nothing yet. Try /tg guildlog load.")
+        say("  Nothing yet. Try /tg guildlog load%s.", kind == "OFFICER" and " officer" or "")
         return
     end
     say("  oldest %s, newest %s", date("%Y-%m-%d %H:%M", stamp(msgs[1])), date("%Y-%m-%d %H:%M", stamp(msgs[#msgs])))
@@ -161,8 +175,8 @@ function L:RequestPage(clubId, streamId)
     return ok, res, #msgs
 end
 
-function L:RequestMore()
-    local clubId, streamId, err = self:Find()
+function L:RequestMore(kind)
+    local clubId, streamId, err = self:Find(kind)
     if err then say("Guild log: %s", err) return end
     local ok, res, n = self:RequestPage(clubId, streamId)
     say("Guild log: asked for 100 messages before the oldest of %d (%s). Run /tg guildlog in a few seconds.",
@@ -172,16 +186,24 @@ end
 L.MAX_PAGES = 15     -- up to about 1500 messages per load
 L.MAX_DAYS = 7       -- never page back further than this
 
+-- Stops a running load (the chat unfollowed, or a new load replaces it).
+function L:Cancel(kind)
+    self.loading[kindOf(kind)] = nil
+end
+
 -- Pages back until the saved messages reach what Telegnome already has (or MAX_DAYS / MAX_PAGES), then
--- copies them in. verbose prints each step; otherwise it only prints if something was copied.
-function L:Load(verbose, done)
-    if self.loading then if verbose then say("Guild log: already loading.") end return end
-    local clubId, streamId, err = self:Find()
+-- calls done. verbose prints each step. Returns false when the stream can't be found.
+function L:Load(kind, verbose, done, replace)
+    kind = kindOf(kind)
+    local running = self.loading[kind]
+    if running and (replace or GetTime() - (running.started or 0) > 120) then running = nil end
+    if running then if verbose then say("Guild log: already loading.") end return end
+    local clubId, streamId, err = self:Find(kind)
     if err then
         if verbose then say("Guild log: %s", err) end
         return false
     end
-    local th = TG.db.threads[KEY]
+    local th = TG.db.threads[self.KINDS[kind].key]
     local have = 0
     if th then
         for _, m in ipairs(th.msgs) do
@@ -190,22 +212,32 @@ function L:Load(verbose, done)
     end
     local floor = time() - self.MAX_DAYS * 86400
     local stopAt = math.max(have - 60, floor)
-    local job = { clubId = clubId, streamId = streamId, pages = 0, last = -1, verbose = verbose, done = done }
-    self.loading = job
+    local job = { clubId = clubId, streamId = streamId, pages = 0, last = -1, done = done, started = GetTime() }
+    self.loading[kind] = job
 
     local function finish(why)
-        if self.loading ~= job then return end
-        self.loading = nil
-        local msgs = self:Messages(clubId, streamId)
-        if verbose then
-            say("Guild log: %d message(s) after %d page(s) (%s).", #msgs, job.pages, why)
+        if self.loading[kind] ~= job then return end
+        self.loading[kind] = nil
+        local okM, msgs = pcall(self.Messages, self, clubId, streamId)
+        if not okM then msgs = {} end
+        local line = ("%d message(s) after %d page(s) (%s), %s"):format(#msgs, job.pages, why, date("%H:%M:%S"))
+        if verbose then say("Guild log: %s", line) end
+        if job.done then
+            local ok, e = pcall(job.done, msgs)
+            if not ok then line = line .. "; import failed: " .. tostring(e) end
+            if not ok and verbose then say("Guild log: import failed: %s", tostring(e)) end
         end
-        if job.done then job.done(msgs) end
+        self["last" .. kind] = line
     end
 
-    local step
+    local step, body
+    -- an error must not leave the load stuck (it would block every later load), so it ends the job
     step = function()
-        if self.loading ~= job then return end
+        if self.loading[kind] ~= job then return end
+        local ok, e = pcall(body)
+        if not ok then finish("error: " .. tostring(e)) end
+    end
+    body = function()
         local msgs = self:Messages(clubId, streamId)
         local n = #msgs
         if n > 0 and stamp(msgs[1]) <= stopAt then return finish("reached the messages you already have") end
@@ -223,7 +255,7 @@ function L:Load(verbose, done)
         else
             -- the answer comes as an event; if it never does, carry on after 5 seconds
             C_Timer.After(5, function()
-                if self.loading == job and job.waiting == page then job.waiting = nil step() end
+                if self.loading[kind] == job and job.waiting == page then job.waiting = nil step() end
             end)
         end
     end
@@ -233,60 +265,115 @@ function L:Load(verbose, done)
 end
 
 function L:OnHistory(clubId, streamId)
-    local job = self.loading
-    if job and job.clubId == clubId and job.streamId == streamId and job.waiting then
-        job.waiting = nil
-        C_Timer.After(0.2, job.step)
+    for _, job in pairs(self.loading) do
+        if job.clubId == clubId and job.streamId == streamId and job.waiting then
+            job.waiting = nil
+            C_Timer.After(0.2, job.step)
+        end
     end
 end
 
--- On login and reload, when you follow Guild: load what was said while you were away.
--- Just started following Guild: load the saved messages (up to 7 days) quietly, no pop-up.
-function L:OnFollow()
+-- Just started following Guild or Officer: load the saved messages (up to 7 days) quietly, no pop-up.
+function L:OnFollow(kind)
+    kind = kindOf(kind)
     if self.importing or (TG.db.settings.guildHistory == false) then return end
-    self:Load(false, function() self:Import(true) end)
+    -- next frame: the Follow click finishes (and its panel refreshes) whatever happens here
+    C_Timer.After(0, function()
+        if not TG.db.threads[self.KINDS[kind].key] then return end
+        self:Load(kind, false, function() self:Import(kind, true) end, true)
+    end)
 end
 
-function L:AutoLoad()
-    local s = TG.db and TG.db.settings
-    local th = TG.db and TG.db.threads[KEY]
-    if not (s and s.guildHistory ~= false and th) then return end
-    if not th.deduped101 then -- copies left by the 1.0.1 test builds
-        th.deduped101 = true
-        if self:Dedupe(th) > 0 then TG.UI:OnThreadUpdated(KEY, false) end
-    end
+local function lastTime(th)
     local last = 0
     for _, m in ipairs(th.msgs) do
         if not m.sys and (m.t or 0) > last then last = m.t end
     end
-    local started = self:Load(false, function()
-        local added = self:Import(true)
-        self:Announce(added, last)
-    end)
-    if started == false and not self.retried then
-        self.retried = true
-        self.waitStreams = true -- streams not loaded yet: try again on CLUB_STREAMS_LOADED
-    end
+    return last
 end
 
--- After login: the messages newer than the last one you had, not counting your own, are what you missed.
--- They count as unread, and a pop-up says how many (a chat line if pop-ups are off).
-function L:Announce(added, last)
-    local th = TG.db.threads[KEY]
-    local missed = 0
-    for _, m in ipairs(added or {}) do
-        if not m.out and (m.t or 0) > last then missed = missed + 1 end
+-- On login and reload: for each followed kind, load what was said while you were away, one after the
+-- other, then one pop-up with the missed counts.
+function L:AutoLoad()
+    local s = TG.db and TG.db.settings
+    if not (s and s.guildHistory ~= false) then return end
+    local todo = {}
+    for _, kind in ipairs(self.ORDER) do
+        local th = TG.db.threads[self.KINDS[kind].key]
+        if th then
+            local flag = kind == "GUILD" and "deduped101" or "deduped110"
+            if not th[flag] then -- copies left by the 1.0.1 test builds
+                th[flag] = true
+                if self:Dedupe(th) > 0 then TG.UI:OnThreadUpdated(self.KINDS[kind].key, false) end
+            end
+            todo[#todo + 1] = { kind = kind, last = lastTime(th) }
+        end
     end
-    if missed == 0 or not th then return end
-    if not TG.UI:IsViewing(KEY) then th.unread = (th.unread or 0) + missed end
-    TG.UI:OnThreadUpdated(KEY, false)
+    if #todo == 0 then return end
+    local missed, i, waitStreams = {}, 0, false
+    local nextKind
+    nextKind = function()
+        i = i + 1
+        local item = todo[i]
+        if not item then
+            if waitStreams and not self.retried then
+                self.retried = true
+                self.waitStreams = true -- streams not loaded yet: try again on CLUB_STREAMS_LOADED
+            end
+            return self:Announce(missed)
+        end
+        local started = self:Load(item.kind, false, function()
+            missed[item.kind] = self:Missed(item.kind, self:Import(item.kind, true), item.last)
+            nextKind()
+        end)
+        if started == false then
+            if item.kind == "GUILD" then waitStreams = true end
+            nextKind()
+        elseif started == nil then
+            nextKind() -- already loading (a follow just started one)
+        end
+    end
+    nextKind()
+end
+
+-- The messages newer than the last one you had, not counting your own, are what you missed. They count as
+-- unread. Returns how many.
+function L:Missed(kind, added, last)
+    local key = self.KINDS[kind].key
+    local th = TG.db.threads[key]
+    local n = 0
+    for _, m in ipairs(added or {}) do
+        if not m.out and (m.t or 0) > last then n = n + 1 end
+    end
+    if n == 0 or not th then return 0 end
+    if not TG.UI:IsViewing(key) then th.unread = (th.unread or 0) + n end
+    TG.UI:OnThreadUpdated(key, false)
     TG:RefreshUnread()
-    local body = ("%d new message%s while you were away. Click to read."):format(missed, missed == 1 and "" or "s")
-    local shown = TG.Toast and TG.Toast:Notice("|cffffd100Guild chat|r", body, function()
-        TG.UI:Show()
-        TG.UI:Select(KEY)
-    end)
-    if not shown then say("Guild chat: %d new message%s while you were away.", missed, missed == 1 and "" or "s") end
+    return n
+end
+
+-- One pop-up for both: "5 new messages in Guild and 2 in Officer while you were away." Click opens the chat
+-- with new messages (Guild first). A chat line if pop-ups are off.
+function L:Announce(missed)
+    local g, o = missed.GUILD or 0, missed.OFFICER or 0
+    if g + o == 0 then return end
+    local function count(n) return ("%d new message%s"):format(n, n == 1 and "" or "s") end
+    local what
+    if g > 0 and o > 0 then
+        what = count(g) .. " in Guild and " .. o .. " in Officer"
+    elseif g > 0 then
+        what = count(g) .. " in Guild"
+    else
+        what = count(o) .. " in Officer"
+    end
+    local open = self.KINDS[g > 0 and "GUILD" or "OFFICER"].key
+    local title = (g > 0 and o > 0) and "Guild and Officer chat" or (g > 0 and "Guild chat" or "Officer chat")
+    local shown = TG.Toast and TG.Toast:Notice("|cffffd100" .. title .. "|r",
+        what .. " while you were away. Click to read.", function()
+            TG.UI:Show()
+            TG.UI:Select(open)
+        end)
+    if not shown then say("%s while you were away.", what:gsub("^%l", string.upper)) end
 end
 
 local ev = CreateFrame("Frame")
@@ -304,23 +391,24 @@ ev:SetScript("OnEvent", function(_, event, a, b, c)
     end
 end)
 
--- Copies the saved messages into the Guild chat with their real times. Skips ones already copied
--- (by message id) and ones Telegnome caught live (same sender and text within a minute).
--- Copies the loaded messages into the Guild chat with their real times. A message is skipped when it is
--- already there: same club id (live messages carry it), already copied before, or the same sender and text
--- within 10 minutes. Returns the copied messages.
-function L:Import(quiet)
-    local clubId, streamId, err = self:Find()
+-- Copies the loaded messages into the chat with their real times. A message is skipped when it is already
+-- there: same club id (live messages carry it), already copied before, or the same sender and text within
+-- 10 minutes. Returns the copied messages.
+function L:Import(kind, quiet)
+    kind = kindOf(kind)
+    local k = self.KINDS[kind]
+    local clubId, streamId, err = self:Find(kind)
     if err then if not quiet then say("Guild log: %s", err) end return {} end
     local msgs = self:Messages(clubId, streamId)
     if #msgs == 0 then if not quiet then say("Guild log: nothing downloaded yet.") end return {} end
 
-    if not TG.db.threads[KEY] then
+    if not TG.db.threads[k.key] then
+        if quiet then return {} end -- unfollowed while loading: leave it unfollowed
         self.importing = true -- following from here: don't start a second load
-        TG.Channels:Follow("GUILD")
+        TG.Channels:Follow(kind)
         self.importing = nil
     end
-    local th = TG.db.threads[KEY]
+    local th = TG.db.threads[k.key]
     if th.clubSeenV ~= 2 then th.clubSeen, th.clubSeenV = {}, 2 end -- keys from older builds were rounded
     local seen = th.clubSeen
     local now = time()
@@ -361,20 +449,26 @@ function L:Import(quiet)
     while #th.msgs > max do table.remove(th.msgs, 1) end
 
     if not quiet then
-        say("Guild log: copied %d of %d saved message(s) into Guild.", #added, #msgs)
+        say("Guild log: copied %d of %d saved message(s) into %s.", #added, #msgs, k.label)
     end
     if #added > 0 then
-        TG.UI:OnThreadUpdated(KEY, false)
+        TG.UI:OnThreadUpdated(k.key, false)
         TG:RefreshUnread()
     end
+    if TG.Channels.RefreshPanel then TG.Channels:RefreshPanel() end
     return added
 end
 
+-- "/tg guildlog", "/tg guildlog import", "/tg guildlog import officer", "/tg guildlog officer".
 function L:Command(arg)
-    arg = (arg or ""):lower()
-    if arg == "more" then self:RequestMore()
-    elseif arg == "load" then self:Load(true, function() self:Report() end)
-    elseif arg == "import" then self:Load(true, function() self:Import() end)
-    elseif arg == "dedupe" then say("Guild log: removed %d copied message(s).", self:Dedupe())
-    else self:Report() end
+    local words = {}
+    for w in (arg or ""):lower():gmatch("%S+") do words[#words + 1] = w end
+    local kind = "GUILD"
+    if words[#words] == "officer" then kind = "OFFICER" table.remove(words) end
+    local verb = words[1] or ""
+    if verb == "more" then self:RequestMore(kind)
+    elseif verb == "load" then self:Load(kind, true, function() self:Report(kind) end)
+    elseif verb == "import" then self:Load(kind, true, function() self:Import(kind) end)
+    elseif verb == "dedupe" then say("Guild log: removed %d copied message(s).", self:Dedupe(kind))
+    else self:Report(kind) end
 end

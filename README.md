@@ -18,6 +18,7 @@ Telegnome moves your private messages out of the busy main chat and into a messe
 - **Recently grouped with**: people you grouped with in the last week sort under Friends.
 - **Group chats**: private, password-protected group chats you join with a friendly invite code like `sprocket-whistle-gizmo-427`.
 - **Followed channels**: mirror Guild, Officer, Party, Raid, Instance, Say, Yell or any joined channel (General, Trade, custom) into their own conversations.
+- **Guild and Officer chat you missed**: what was said while you were offline is loaded on login, with a pop-up saying how many messages you missed. Following Guild or Officer brings in the last 7 days.
 - **Notifier**: a small on-screen cog shows how many messages you've missed. It grows to show new messages, then shrinks back.
 - **Minimap button** with an unread badge.
 - **Right-click a name** for the game's normal player menu (invite, add friend, ignore...).

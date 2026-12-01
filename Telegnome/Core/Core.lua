@@ -29,7 +29,7 @@ local DEFAULTS = {
         -- group chats are always kept out of the main chat
         toastGrow = "right",  -- notifier grows "right" or "left"
         maxPerThread = 200,   -- messages kept per conversation
-        guildHistory = true,  -- load guild chat saved while you were away (when you follow Guild)
+        guildHistory = true,  -- load guild and officer chat saved while you were away (when you follow them)
         opacity = 100,        -- main window opacity in percent (30-100)
         opacityHover = true,  -- a see-through window turns solid under the mouse or while typing
         keywords = "",        -- alert words for followed channels, comma-separated
