@@ -427,7 +427,7 @@ function TG:AddMessage(key, info, outgoing, text, extra)
     local alert = extra and extra.alert and not th.muted or false
     msgs[#msgs + 1] = {
         t = time(), out = outgoing or nil, text = text,
-        from = extra and extra.from, cls = extra and extra.cls, hl = alert or nil,
+        from = extra and extra.from, cls = extra and extra.cls, hl = alert or nil, cid = extra and extra.cid,
     }
     local max = db.settings.maxPerThread or 200
     while #msgs > max do table.remove(msgs, 1) end

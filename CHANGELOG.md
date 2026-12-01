@@ -4,7 +4,10 @@
 
 Guild chat saved while you were offline
 - When you follow Guild, Telegnome loads the guild chat the game saved while you were away, on login and reload, and adds it to your Guild chat with the real times. It pages back until it reaches what you already have, at most 7 days.
-- Messages Telegnome already caught live, or loaded before, are skipped.
+- A pop-up says how many guild messages you missed, and they count as unread. Click it to open Guild.
+- When you start following Guild, the last 7 days of saved guild chat are loaded straight away (no pop-up).
+- Messages already in your Guild chat are never added twice: live messages remember the game's message id, and the same sender and text within 10 minutes counts as the same message.
+- Copies left by the 1.0.1 test builds are removed once on login (`/tg guildlog dedupe` does it by hand).
 - `/tg guildlog` shows what the game has saved. `/tg guildlog load` pages back and reports, `/tg guildlog import` pages back and copies the messages in, `/tg guildlog more` asks for one older page.
 
 ## 1.0.0

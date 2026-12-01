@@ -120,6 +120,8 @@ function C:Follow(ctype, cname)
     th.msgs[#th.msgs + 1] = { t = time(), sys = true, text = "Following " .. name .. ". New messages will show up here." }
     UI:RefreshList()
     TG:RefreshUnread()
+    -- Guild: bring in what the game saved from the last few days
+    if ctype == "GUILD" and TG.GuildLog then TG.GuildLog:OnFollow() end
     return key
 end
 
@@ -371,6 +373,7 @@ function C:OnEvent(event, ...)
     if followed then
         TG:AddMessage(key, { kind = "CHANNEL" }, outgoing, text, {
             from = from, cls = cls, alert = (not outgoing) and C.MatchKeyword(text, TG.db.threads[key]) or nil,
+            cid = event == "CHAT_MSG_GUILD" and TG.GuildLog and TG.GuildLog.LiveId() or nil,
         })
     end
     -- filtered copies: messages with their words, and what you sent from that copy
