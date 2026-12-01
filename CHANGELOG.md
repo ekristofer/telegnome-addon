@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.2.0
+
+Notifier
+- Names in the pop-up are in their class colour: the person you whisper with (Battle.net friends too, from the character they're playing), and who wrote a message in a group chat or followed channel.
+- In Lobby > LFM, the pop-up shows the class icon before the name.
+- Whispers collected in the Lobby say so in the pop-up: "LFM" with the group finder's eye, or "Business" with a gold coin, after the name.
+- Clicking the pop-up for a Lobby whisper opens Lobby > LFM or Business with the cards, not the conversation.
+
+Lobby
+- In a conversation in the Lobby, the button at the top is now "Back to Lobby" (was "All requests"). It's greyed out on the Lobby page itself.
+- Cards are now in the order people first whispered, so they stay in place when someone writes again. Settings > Lobby > Order the cards by: First message (default) or Latest message.
+- The Check button on LFM cards is now called /who.
+- Business cards show the name and class only: no level and no /who, since they don't matter for a customer.
+- Hover your ad in Business to read all of it (the box only fits one line), with how many of the 255 characters it uses.
+- Raid target icons ({rt1} to {rt8}, {star}, {skull} and so on) show as the icons in the pop-up and in your conversations, instead of the code.
+
+Invites
+- The invite pop-up ("inv" whispers) and auto-invite in LFM now work for Battle.net friends too. Telegnome invites the character they're playing, and only when it's in the same WoW version as you; in the launcher or another game you get the normal pop-up instead.
+
+Channels
+- Officer can't be followed (or picked for a filtered channel) when your guild rank can't read officer chat. Hover it to see why.
+
 ## 1.1.0
 
 Guild and Officer chat saved while you were offline

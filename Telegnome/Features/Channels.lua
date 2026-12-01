@@ -125,6 +125,23 @@ function C:Follow(ctype, cname)
     return key
 end
 
+-- Officer chat can only be followed when your guild rank can read it. The guild club only lists the
+-- Officer stream for ranks that can; the game's officer-chat check is used too where it exists.
+-- When neither can tell (guild data not loaded yet), it's allowed.
+function C:CanReadOfficer()
+    if IsInGuild and not IsInGuild() then return false end
+    if C_GuildInfo and C_GuildInfo.CanSpeakInOfficerChat then
+        local ok, res = pcall(C_GuildInfo.CanSpeakInOfficerChat)
+        if ok and res == false then return false end
+    end
+    if TG.GuildLog then
+        local _, streamId, _, streams = TG.GuildLog:Find("OFFICER")
+        if streamId then return true end
+        if type(streams) == "table" and #streams > 0 then return false end
+    end
+    return true
+end
+
 function C:Unfollow(key)
     if self:IsFollowedKey(key) then TG:DeleteThread(key) end
     if TG.GuildLog then
@@ -597,6 +614,16 @@ function C:CreatePanel()
         local c = S.Check(pa, b.name)
         c:SetPoint("TOPLEFT", 12, y)
         c.ctype = b.id
+        if b.id == "OFFICER" then
+            c:HookScript("OnEnter", function(s)
+                if not s.blocked then return end
+                GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
+                GameTooltip:SetText("Officer")
+                GameTooltip:AddLine("Your guild rank can't read officer chat.", 1, 1, 1, true)
+                GameTooltip:Show()
+            end)
+            c:HookScript("OnLeave", function() GameTooltip:Hide() end)
+        end
         c:SetScript("OnClick", function(s)
             local key = C.KeyForType(b.id)
             -- the panel always refreshes (so Pop-up turns on), even if following hits an error
@@ -738,8 +765,11 @@ end
 -- Every chat a filter can watch: the chat types, then the channels you're in.
 function C:FilterOptions()
     local out = {}
+    local officer = self:CanReadOfficer()
     for _, b in ipairs(BUILTIN) do
-        out[#out + 1] = { key = C.KeyForType(b.id), name = b.name, ctype = b.id }
+        if b.id ~= "OFFICER" or officer then
+            out[#out + 1] = { key = C.KeyForType(b.id), name = b.name, ctype = b.id }
+        end
     end
     local list = { GetChannelList() }
     for i = 1, #list, 3 do
@@ -865,6 +895,11 @@ function C:RefreshPanel()
         local key = C.KeyForType(c.ctype)
         local followed = self:IsFollowedKey(key)
         c:SetChecked(followed)
+        -- Officer without the rank for it: greyed out (still untickable if it was followed before)
+        local blocked = c.ctype == "OFFICER" and not followed and not self:CanReadOfficer()
+        c:SetEnabled(not blocked)
+        c:SetAlpha(blocked and 0.4 or 1)
+        c.blocked = blocked
         setNotifyState(self.builtinNotify[i], followed, key)
     end
 

@@ -413,6 +413,15 @@ function S.SetClassIcon(tex, class)
     return true
 end
 
+-- The same class icon as inline text ("|T...|t"), for font strings. nil when the class is unknown.
+function S.ClassIconText(class, size)
+    local c = class and ((CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[class]) or CLASS_COORDS[class])
+    if type(c) ~= "table" then return nil end
+    return ("|T%s:%d:%d:0:0:256:256:%d:%d:%d:%d|t"):format(S.CLASS_ICONS, size or 0, size or 0,
+        math.floor(c[1] * 256 + 0.5), math.floor(c[2] * 256 + 0.5), math.floor(c[3] * 256 + 0.5),
+        math.floor(c[4] * 256 + 0.5))
+end
+
 function S.Link(parent, text, font)
     local b = CreateFrame("Button", nil, parent)
     local fs = b:CreateFontString(nil, "OVERLAY", font or "GameFontNormalSmall")

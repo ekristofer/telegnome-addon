@@ -407,7 +407,7 @@ function UI:Create()
     self.searchBtn = searchBtn
     newBtn:SetScript("OnClick", function()
         if UI.tab == "queue" then
-            TG.Requests:TogglePanel()
+            TG.Requests:OpenPanel()
         elseif TG.NewChat:IsShown() then
             TG.NewChat:Close()
         elseif TG.Groups:IsPanelShown() then
@@ -1901,8 +1901,12 @@ end
 
 function UI:UpdateNewButton()
     if not self.newBtn then return end
-    local labels = { all = "+ New chat", queue = "All requests" }
+    local labels = { all = "+ New chat", queue = "Back to Lobby" }
     self.newBtn:SetText(labels[self.tab] or "+ New chat")
+    -- in the Lobby, the button leads back from a conversation; on the Lobby page itself it's greyed out
+    local onLobby = self.tab == "queue" and TG.Requests and TG.Requests:IsPanelShown()
+    self.newBtn:SetEnabled(not onLobby)
+    self.newBtn:SetAlpha(onLobby and 0.5 or 1)
 end
 
 function UI:SetTab(tab)

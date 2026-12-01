@@ -378,7 +378,8 @@ function View:AddMessage(msg)
         and (msg.t or 0) - (last.t or 0) < GROUP_SECONDS and (msg.t or 0) >= (last.t or 0)
     self:Append({
         kind = "msg", sender = msg.sender, who = msg.who, color = msg.color, out = msg.out,
-        time = msg.t and date("%H:%M", msg.t) or "", t = msg.t, text = msg.text, cont = cont or nil, idx = msg.idx,
+        time = msg.t and date("%H:%M", msg.t) or "", t = msg.t, text = TG.ExpandIcons(msg.text), cont = cont or nil,
+        idx = msg.idx,
     })
 end
 

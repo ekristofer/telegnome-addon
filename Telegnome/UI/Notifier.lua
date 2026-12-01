@@ -145,8 +145,14 @@ function T:Create()
             TG.Channels:ClosePanel()
             TG.ChannelList:Close()
             TG.Requests:ClosePanel()
-            UI:Select(key)
-            UI.input:SetFocus()
+            local th = TG.db.threads[key]
+            if th and th.req then
+                -- collected in the Lobby: open LFM or Business with the cards, not the conversation
+                TG.Requests:OpenPanel(nil, th.biz and "business" or "requests")
+            else
+                UI:Select(key)
+                UI.input:SetFocus()
+            end
         else
             UI:Toggle()
         end
@@ -339,17 +345,47 @@ function T:Show(titleText, bodyText)
     self:Expand()
 end
 
+-- The labels after the name for a whisper collected in the Lobby, with the same symbols as on the widget.
+local EYE = "|TInterface\\LFGFrame\\LFG-Eye:16:16:0:0:512:256:0:64:0:64|t"
+local COIN = "|TInterface\\MoneyFrame\\UI-GoldIcon:12:12|t"
+T.LOBBY_LABEL = {
+    requests = "  |cff888888·|r |cffffd100LFM|r " .. EYE,
+    business = "  |cff888888·|r |cffffd100Business|r " .. COIN,
+}
+
+local function classColor(cls)
+    local c = cls and RAID_CLASS_COLORS and RAID_CLASS_COLORS[cls]
+    return c and { c.r, c.g, c.b } or nil
+end
+
 -- force: an alert word matched, so it pops up even for a channel without the Pop-up tick.
-function T:OnIncoming(key, text, from, force)
+-- cls: the sender's class in a channel or group chat, for the name in front of the message.
+-- Names are in their class colour when it's known; in Lobby > LFM the class icon comes first.
+function T:OnIncoming(key, text, from, force, cls)
     local s = TG.db.settings
     if s.dnd or not s.notify or not (force or TG:PassesNotifyFilter(key)) then return end
-    if from then text = from .. ": " .. (text or "") end
+    text = TG.ExpandIcons(text or "")
+    if from then
+        local c = classColor(cls)
+        text = (c and ("|cff%s%s|r"):format(UI.hex(c), from) or from) .. ": " .. text
+    end
     self.count = (self.expanded and not self.action and self.count or 0) + 1
     self.key = key
     self.action = nil
     local name, color = TG:ThreadDisplay(key)
+    local icon, label = "", ""
+    local th = TG.db.threads[key]
+    if th and (th.kind == "WHISPER" or th.kind == "BN") then
+        local who = TG:ClassOf(key, th)
+        color = classColor(who) or color
+        if th.req and not th.biz then
+            local tex = S.ClassIconText(who, 14)
+            if tex then icon = tex .. " " end
+        end
+        if th.req then label = self.LOBBY_LABEL[th.biz and "business" or "requests"] end
+    end
     local more = self.count > 1 and ("  |cff888888(" .. self.count .. " new)|r") or ""
-    self:Show(("|cff%s%s|r%s"):format(UI.hex(color), name, more), text)
+    self:Show(("%s|cff%s%s|r%s%s"):format(icon, UI.hex(color), name, label, more), text)
 end
 
 -- A pop-up that isn't a message. Clicking it runs `action`.

@@ -29,6 +29,7 @@ local DEFAULTS = {
         -- group chats are always kept out of the main chat
         toastGrow = "right",  -- notifier grows "right" or "left"
         maxPerThread = 200,   -- messages kept per conversation
+        lobbySort = "first",  -- Lobby cards: "first" (who whispered first on top) or "recent"
         guildHistory = true,  -- load guild and officer chat saved while you were away (when you follow them)
         opacity = 100,        -- main window opacity in percent (30-100)
         opacityHover = true,  -- a see-through window turns solid under the mouse or while typing
@@ -341,6 +342,41 @@ function TG:ClassFromGUID(guid)
     return nil
 end
 
+-- The class of the person in a whisper or Battle.net conversation, or nil. A whisper's class is saved once
+-- known (the game may only know it a moment after the first message); a Battle.net friend's comes from the
+-- character they're playing now, so it isn't saved.
+function TG:ClassOf(key, th)
+    th = th or self.db.threads[key]
+    if not th then return nil end
+    if th.kind == "BN" then
+        if th.demo then return th.class end
+        local _, acct = self:LookupBN(key, th.battleTag)
+        local g = acct and acct.gameAccountInfo
+        return g and g.playerGuid and self:ClassFromGUID(g.playerGuid) or nil
+    end
+    if th.class then return th.class end
+    local cls = th.guid and self:ClassFromGUID(th.guid)
+    if cls then th.class = cls end
+    return cls
+end
+
+-- Raid target icons in a message: {rt1} to {rt8} and the names ({star}, {skull}, and the game's own words
+-- for them in your language), shown as the icons like the game's chat window does.
+local RT_NAMES = { star = 1, circle = 2, coin = 2, diamond = 3, triangle = 4, moon = 5, square = 6,
+    cross = 7, x = 7, skull = 8 }
+function TG.ExpandIcons(text)
+    if type(text) ~= "string" or (TG.isSecret and TG.isSecret(text)) or not text:find("{", 1, true) then
+        return text
+    end
+    return (text:gsub("{([^}]+)}", function(tag)
+        local t = tag:lower()
+        local n = tonumber(t:match("^rt(%d)$")) or RT_NAMES[t] or (ICON_TAG_LIST and ICON_TAG_LIST[t])
+        if n and n >= 1 and n <= 8 then
+            return "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_" .. n .. ":0|t"
+        end
+    end))
+end
+
 function TG:WhisperInfo(name, guid)
     local full = TG.FullName(name)
     if not full then return nil end
@@ -434,7 +470,7 @@ function TG:AddMessage(key, info, outgoing, text, extra)
     th.archived = nil -- a new message brings it back from Archive
 
     -- auto-invite: whispering the keyword gets an invite straight away
-    if not outgoing and info.kind == "WHISPER" and self.Requests and self.Requests.MaybeAutoInvite then
+    if not outgoing and (info.kind == "WHISPER" or info.kind == "BN") and self.Requests and self.Requests.MaybeAutoInvite then
         self.Requests:MaybeAutoInvite(key, th, text)
     end
 
@@ -445,8 +481,9 @@ function TG:AddMessage(key, info, outgoing, text, extra)
         -- do not disturb: no sound, no pop-up preview. In combat they wait for the fight to end.
         if not db.settings.dnd and not (self.Instances and self.Instances:Hold(key, alert)) then
             self:MaybePlaySound(key, alert)
-            if not (info.kind == "WHISPER" and self.Requests and self.Requests:MaybeOfferInvite(key, th, text)) then
-                self.Toast:OnIncoming(key, text, extra and extra.from, alert)
+            if not ((info.kind == "WHISPER" or info.kind == "BN") and self.Requests
+                and self.Requests:MaybeOfferInvite(key, th, text)) then
+                self.Toast:OnIncoming(key, text, extra and extra.from, alert, extra and extra.cls)
             end
         end
     end

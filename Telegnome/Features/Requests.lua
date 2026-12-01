@@ -67,8 +67,26 @@ function R:Keys(view)
     for key, th in pairs(threads) do
         if th.req and (th.biz and true or false) == wantBiz then keys[#keys + 1] = key end
     end
-    table.sort(keys, function(a, b) return (threads[a].order or 0) > (threads[b].order or 0) end)
+    if TG.db.settings.lobbySort == "recent" then
+        table.sort(keys, function(a, b) return (threads[a].order or 0) > (threads[b].order or 0) end)
+    else
+        -- first come, first served: who whispered first is at the top
+        table.sort(keys, function(a, b)
+            local ta, tb = R.FirstTime(threads[a]), R.FirstTime(threads[b])
+            if ta ~= tb then return ta < tb end
+            return a < b
+        end)
+    end
     return keys
+end
+
+-- When the person first whispered (saved when the card is made; for older cards, their first message).
+function R.FirstTime(th)
+    if th.reqT then return th.reqT end
+    for _, m in ipairs(th.msgs or {}) do
+        if not m.sys and not m.out and m.t then return m.t end
+    end
+    return th.msgs and th.msgs[1] and th.msgs[1].t or 0
 end
 
 -- Collecting group requests right now: /tg recruit (Collect now), or listed with Collect whispers ticked.
@@ -224,7 +242,7 @@ function R:UpdateLookupButtons()
                 row.lookup:SetText(math.ceil(left) .. "s")
                 row.lookup:SetEnabled(false)
             else
-                row.lookup:SetText("Check")
+                row.lookup:SetText("/who")
                 row.lookup:SetEnabled(true)
             end
         end
@@ -328,6 +346,7 @@ function R:OnWhisper(key, info, text)
         th = TG:EnsureThread(key, info)
         if th.fav or TG:IsFriendly(th) then return end -- people you know stay in Direct messages
         th.req = true
+        th.reqT = time()
         th.invited, th.joined = nil, nil
         -- an answer to your ad (not to a group listing): it gets the Open for business replies
         th.biz = (TG.Business and TG.Business:IsOn() and not self:IsHosting()) or nil
@@ -375,25 +394,88 @@ end
 
 -- A pop-up that invites them when clicked, instead of the usual message pop-up. True when it showed.
 -- Setting inviteAsk: "friends" (friends, guild and people you grouped with), "all" or "off".
+-- Battle.net friend: the character they're playing in this game (the same WoW version as you), as a name to
+-- invite, plus their game account id. nil when they're offline, in another game or another WoW version.
+function R.BNCharacter(key, th)
+    local bnID, acct = TG:LookupBN(key, th and th.battleTag)
+    if not acct or not C_BattleNet then return nil end
+    local games = {}
+    -- every game they're logged in to (someone can be in the launcher, another game and WoW at once)
+    if BNGetNumFriends and C_BattleNet.GetFriendNumGameAccounts and C_BattleNet.GetFriendGameAccountInfo then
+        for i = 1, BNGetNumFriends() or 0 do
+            local a = C_BattleNet.GetFriendAccountInfo and C_BattleNet.GetFriendAccountInfo(i)
+            if a and a.bnetAccountID == (bnID or acct.bnetAccountID) then
+                for j = 1, C_BattleNet.GetFriendNumGameAccounts(i) or 0 do
+                    games[#games + 1] = C_BattleNet.GetFriendGameAccountInfo(i, j)
+                end
+                break
+            end
+        end
+    end
+    if #games == 0 and acct.gameAccountInfo then games[1] = acct.gameAccountInfo end
+    local wow = BNET_CLIENT_WOW or "WoW"
+    for _, g in ipairs(games) do
+        local sameGame = g.clientProgram == wow
+            and (not (WOW_PROJECT_ID and g.wowProjectID) or g.wowProjectID == WOW_PROJECT_ID)
+            and g.isOnline ~= false and g.isInCurrentRegion ~= false
+        local name = g.characterName
+        if sameGame and type(name) == "string" and name ~= "" then
+            local realm = type(g.realmName) == "string" and g.realmName:gsub("[%s%-]", "") or ""
+            local mine = GetNormalizedRealmName and GetNormalizedRealmName() or ""
+            if realm ~= "" and realm:lower() ~= (mine or ""):lower() then name = name .. "-" .. realm end
+            return name, g.gameAccountID
+        end
+    end
+    return nil
+end
+
+-- Who to invite for a conversation: a character whisper's name, or a Battle.net friend's character.
+function R.InviteTarget(key, th)
+    if not th then return nil end
+    if th.kind == "WHISPER" then return TG.WhisperTarget(th.name) end
+    if th.kind == "BN" then
+        if th.demo or th.fake then return th.demoChar or th.name end
+        return R.BNCharacter(key, th)
+    end
+    return nil
+end
+
+local function inGroupAlready(target)
+    return UnitInParty and (UnitInParty(target) or (UnitInRaid and UnitInRaid(target))) and true or false
+end
+
+-- Sends the invite (by name; for a Battle.net friend the game's own Battle.net invite when that fails).
+local function sendInvite(target, gameAccountID)
+    local invite = (C_PartyInfo and C_PartyInfo.InviteUnit) or InviteUnit
+    if invite then
+        local ok = pcall(invite, target)
+        if ok then return true end
+    end
+    if gameAccountID and BNInviteFriend then return (pcall(BNInviteFriend, gameAccountID)) end
+    return false
+end
+R.SendInvite = sendInvite
+
 function R:MaybeOfferInvite(key, th, text)
     local who = TG.db.settings.inviteAsk or "friends"
-    if who == "off" or not th or th.kind ~= "WHISPER" or th.req or th.muted then return false end
+    if who == "off" or not th or (th.kind ~= "WHISPER" and th.kind ~= "BN") or th.req or th.muted then return false end
     if not R.AsksForInvite(text) then return false end
     if who == "friends" and not TG:IsFriendly(th) then return false end
     -- you can only invite when you lead, or aren't in a group yet
     if IsInGroup and IsInGroup() and UnitIsGroupLeader and not UnitIsGroupLeader("player")
         and not (UnitIsGroupAssistant and UnitIsGroupAssistant("player")) then return false end
-    local target = TG.WhisperTarget(th.name)
-    if UnitInParty and (UnitInParty(target) or (UnitInRaid and UnitInRaid(target))) then return false end
+    -- a Battle.net friend in another game (or another WoW version) can't be invited: a normal pop-up instead
+    local target, gameAccountID = R.InviteTarget(key, th)
+    if not target then return false end
+    if inGroupAlready(target) then return false end
     if not TG.Toast then return false end
     local name, color = TG:ThreadDisplay(key)
     return TG.Toast:Notice(("|cff%s%s|r wants an invite"):format(UI.hex(color), name),
-        ("\"%s\"  Click to invite them."):format(text), function()
-            local invite = (C_PartyInfo and C_PartyInfo.InviteUnit) or InviteUnit
+        ("\"%s\"  Click to invite %s."):format(text, th.kind == "BN" and target or "them"), function()
             if (TG.Demo and TG.Demo.on) or th.fake then
                 TG:Print("Demo: " .. name .. " would be invited now.")
-            elseif invite then
-                invite(target)
+            else
+                sendInvite(target, gameAccountID)
             end
             th.invited = time()
         end) and true or false
@@ -490,11 +572,12 @@ end
 
 -- A whisper came in: invite them if it's the keyword. True when an invite went out.
 function R:MaybeAutoInvite(key, th, text)
-    if not self:AutoOn() or not th or th.kind ~= "WHISPER" then return false end
+    if not self:AutoOn() or not th or (th.kind ~= "WHISPER" and th.kind ~= "BN") then return false end
     if not R.MatchesKeyword(text, self.auto.word) then return false end
     if self.declined[key] or self.auto.invited[key] then return false end
-    local target = TG.WhisperTarget(th.name)
-    if UnitInParty and (UnitInParty(target) or (UnitInRaid and UnitInRaid(target))) then return false end
+    local target, gameAccountID = R.InviteTarget(key, th)
+    if not target then return false end -- a Battle.net friend who isn't in this game
+    if inGroupAlready(target) then return false end
     if not canInvite() then return false end
     if groupFull() then
         self:StopAuto("full")
@@ -504,13 +587,12 @@ function R:MaybeAutoInvite(key, th, text)
     if (TG.Demo and TG.Demo.on) or th.fake then
         TG:Print("Demo: " .. TG:ThreadDisplay(key) .. " would be invited now.")
     else
-        local invite = (C_PartyInfo and C_PartyInfo.InviteUnit) or InviteUnit
-        if not invite then
+        if not sendInvite(target, gameAccountID) then
             TG:Print("This version of the game doesn't let addons send invites.")
             return false
         end
-        invite(target)
-        TG:Print(("Auto-invite: invited %s."):format(TG:ThreadDisplay(key)))
+        local shown = TG:ThreadDisplay(key)
+        TG:Print(("Auto-invite: invited %s."):format(th.kind == "BN" and (shown .. " (" .. target .. ")") or shown))
     end
     th.invited = time()
     self:Refresh()
@@ -757,10 +839,10 @@ local function createRow(parent, i)
     S.Tooltip(row.reply, "Quick reply", "One-click answers, and \"Decline\" to send your decline message and "
         .. "dismiss the request. Edit them in Settings.")
 
-    row.lookup = S.Button(row, "Check", 56, 24)
+    row.lookup = S.Button(row, "/who", 56, 24)
     row.lookup:SetPoint("RIGHT", row.reply, "LEFT", -6, 0)
     row.lookup:SetScript("OnClick", function() if row.key then R:LookUp(row.key) end end)
-    S.Tooltip(row.lookup, "Check level", "Asks the game for this player's level and class (like /who). Use it when "
+    S.Tooltip(row.lookup, "/who", "Asks the game for this player's level and class. Use it when "
         .. "the level is missing or looks wrong. The game only answers every few seconds: the button counts "
         .. "down until you can ask again.")
 
@@ -1010,7 +1092,23 @@ function R:Create()
         s.ads[1] = b:GetText()
     end)
     ad:SetScript("OnEnterPressed", function(b) b:ClearFocus() end)
-    S.Tooltip(ad, "Your ad", "Click here and shift-click your profession or an item to add its link.")
+    -- hovering shows the whole ad (the box only fits one line) and how much room is left
+    ad:SetScript("OnEnter", function(b)
+        GameTooltip:SetOwner(b, "ANCHOR_BOTTOMLEFT", 0, -2)
+        local text = b:GetText() or ""
+        if text == "" then
+            GameTooltip:SetText("Your ad")
+            GameTooltip:AddLine("Click here and shift-click your profession or an item to add its link.", 1, 1, 1, true)
+        else
+            GameTooltip:SetText("Your ad", 1, 0.82, 0)
+            GameTooltip:AddLine(text, 1, 1, 1, true)
+            local n = #(text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h(.-)|h", "%1"))
+            GameTooltip:AddLine(("%d of 255 characters in chat"):format(math.min(n, 255)), 0.6, 0.6, 0.6)
+        end
+        GameTooltip:SetMinimumWidth(280)
+        GameTooltip:Show()
+    end)
+    ad:SetScript("OnLeave", function() GameTooltip:Hide() end)
     TG.Business.linkBoxes[#TG.Business.linkBoxes + 1] = ad
     biz.ad = ad
     saved:SetScript("OnClick", function(b)
@@ -1373,7 +1471,12 @@ function R:FillRows()
             local hasIcon = S.SetClassIcon(row.classIcon, th.class)
             row.classIcon:SetShown(hasIcon)
             row.name:SetPoint("TOPLEFT", hasIcon and 30 or 12, -9)
+            -- Business: name and class only (the level doesn't matter for a customer)
+            local biz = th.biz and true or false
             row.level:SetLabel(th.level and tostring(th.level) or "?")
+            row.level:SetShown(not biz)
+            row.class:ClearAllPoints()
+            row.class:SetPoint("LEFT", biz and row.name or row.level, "RIGHT", biz and 8 or 6, 0)
             local class, cr, cg, cb = classText(th)
             row.class:SetText(class)
             row.class:SetTextColor(cr, cg, cb)
@@ -1384,7 +1487,7 @@ function R:FillRows()
 
             -- waiting: Check, Reply, Invite. Invited: the word, and Invite to try again. In group: just the word.
             local open = not th.joined and not th.invited
-            row.lookup:SetShown(open)
+            row.lookup:SetShown(open and not biz)
             row.reply:SetShown(open)
             row.invite:SetShown(not th.joined)
             row.state:SetText(th.joined and "In group" or th.invited and "Invited" or "")
@@ -1397,8 +1500,9 @@ function R:FillRows()
                 row.state:SetPoint("RIGHT", row.invite, "LEFT", -10, 0)
                 leftmost = row.state
             else
-                row.state:SetPoint("RIGHT", row.lookup, "LEFT", -10, 0)
-                leftmost = row.lookup
+                local first = biz and row.reply or row.lookup
+                row.state:SetPoint("RIGHT", first, "LEFT", -10, 0)
+                leftmost = first
             end
             row.text:SetPoint("RIGHT", leftmost, "LEFT", -10, 0)
             row:Show()
@@ -1472,6 +1576,7 @@ function R:OpenPanel(fromTab, view)
     TG.Channels:ClosePanel()
     TG.ChannelList:Close()
     self.panel:Show()
+    UI:UpdateNewButton()
     self:ScanApplicants()
     self:CheckGroup()
     self:Refresh()
@@ -1481,6 +1586,7 @@ end
 function R:ClosePanel(quiet)
     if not self:IsPanelShown() then return end
     self.panel:Hide()
+    UI:UpdateNewButton()
     if not quiet and UI.frame:IsShown() and UI.selected and UI.tab == "queue" then
         UI:Select(UI.selected)
     end

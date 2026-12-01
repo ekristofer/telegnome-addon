@@ -690,6 +690,27 @@ function O:Create()
         function() return s().showRequestsTab ~= false end, function(v) s().showRequestsTab = v; UI:UpdateTabs() end,
         "Lobby tab", "On: the tab is always there, with a grey dot while nothing is collecting. Off: it only shows up "
         .. "while LFM or Business is collecting, and while requests are waiting on it.")
+    index("Order the cards: First message, Latest message", "Which requests are at the top in LFM and Business.")
+    local ordLabel = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    ordLabel:SetPoint("TOPLEFT", 44, y - 3)
+    ordLabel:SetText("Order the cards by:")
+    self.lobbySortRadios = {}
+    local prevO = ordLabel
+    for _, opt in ipairs({ { "first", "First message" }, { "recent", "Latest message" } }) do
+        local r = S.Radio(content, opt[2])
+        r:SetPoint("LEFT", prevO, "RIGHT", prevO == ordLabel and 8 or 12, prevO == ordLabel and 0 or -1)
+        r.value = opt[1]
+        r:SetScript("OnClick", function()
+            TG.db.settings.lobbySort = opt[1]
+            O:Refresh()
+            if TG.Requests.Refresh then TG.Requests:Refresh() end
+        end)
+        S.Tooltip(r, "Order of the cards", "First message: whoever whispered first is at the top, and cards "
+            .. "stay in place when people write again. Latest message: the card with the newest message is at the top.")
+        prevO = r.label
+        self.lobbySortRadios[#self.lobbySortRadios + 1] = r
+    end
+    y = y - 24
     section("LFM")
     check("Collect strangers' whispers in LFM while I'm listed", 0,
         function() return s().requestsTab end, function(v) s().requestsTab = v end,
@@ -1005,6 +1026,7 @@ function O:Refresh()
     for _, r in ipairs(self.sortRadios) do r:SetChecked(r.value == (st.listSort or "recent")) end
     for _, r in ipairs(self.instRadios) do r:SetChecked(r.value == (st.instanceChat or "ask")) end
     for _, r in ipairs(self.invRadios or {}) do r:SetChecked(r.value == (st.inviteAsk or "friends")) end
+    for _, r in ipairs(self.lobbySortRadios or {}) do r:SetChecked(r.value == (st.lobbySort or "first")) end
     if self.archiveDays then
         if not self.archiveDays:HasFocus() then self.archiveDays:SetText(tostring(st.archiveDays or 7)) end
         self.archiveDays:SetAlpha(st.archiveOn == false and 0.5 or 1)
