@@ -27,6 +27,7 @@ Telegnome moves your private messages out of the busy main chat and into a messe
 - **Only in Telegnome**: optionally keep whispers, Battle.net whispers and followed channels out of the main chat (group chats always are).
 - Sound for new messages, with a choice of sounds.
 - Adjustable window opacity, so you can keep it open over the game. It turns solid when you hover or type.
+- Bigger text if you need it: message text in four sizes, and a window size (100% to 140%) that makes everything in the window larger.
 - Delivery feedback in the conversation (offline, away, ignoring you), shift-click links, key bindings, alert words for followed channels.
 - The game's own window frame, with brass cogs - and a colour theme for everything inside it (Brass, Orange, Horde red, Alliance blue, Arcane, Fel green, Steel).
 - Chat bubbles, or compact one-line messages if you prefer the game's look.
@@ -57,6 +58,7 @@ Open Telegnome with the minimap button, the addons button by the minimap, or `/t
 | `/tg test stranger` | A pretend whisper from a stranger, to try the Lobby tab (LFM and Business) |
 | `/tg channels` | Choose followed channels |
 | `/tg opacity <30-100>` | Main window opacity |
+| `/tg size <80-160>` | Window size in percent (everything in the window) |
 | `/tg theme <name>` | Colour theme: brass, orange, horde, alliance, arcane, fel, steel |
 | `/tg config` | Settings |
 | `/tg mychannels` | Every chat channel you're in, with Leave buttons |
@@ -126,7 +128,7 @@ List yourself or your group in the group finder (alone, or as the leader) and LF
 
 #### Business
 
-For crafters, sellers and guild ads. Write your ad at the top (click in the box and shift-click your profession or an item to add the link), choose where it goes (Trade, Say, Guild or any channel you're in) and how long to stay open (15, 30, 60 or 120 minutes, or **Until I stop it**). The **Saved ads** button next to the ad keeps ads for another time (up to 15): save the one in the box, put a saved one back, or delete one. Press **Start**, then **Post** - the game needs a click for every post, so the ad never repeats on its own. While it's open, whispers from people you don't know land here as cards with Invite and Reply; the replies, decline and Decline all messages are in **Settings > Lobby**. It tells you when it closes and how many whispers are waiting. Also `/tg business [minutes|off]`.
+For crafters, sellers and guild ads. Write your ad at the top (click the box to open the ad editor, with room for all 255 characters, and shift-click your profession or an item to add the link), choose where it goes (Trade, Say, Guild or any channel you're in) and how long to stay open (15, 30, 60 or 120 minutes, or **Until I stop it**). Clicking your ad opens **Edit ad**: your saved ads (up to 15) are listed on the left to load or delete, **+ Save as new** keeps the text under a name, and **Save changes** updates the saved ad you loaded. **Post in Trade** posts, and the arrow next to it picks the channel. Press **Start**, then **Post** - the game needs a click for every post, so the ad never repeats on its own. While it's open, whispers from people you don't know land here as cards with Invite and Reply; the replies, decline and Decline all messages are in **Settings > Lobby**. It tells you when it closes and how many whispers are waiting. Also `/tg business [minutes|off]`.
 
 ### Group chats
 

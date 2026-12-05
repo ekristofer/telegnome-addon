@@ -43,7 +43,8 @@ local DEFAULTS = {
         mailText = "New mail from {from}",
         slay = false,         -- /tg slaay-mode
         theme = "brass",      -- colour theme (see Style.THEMES)
-        textSize = "normal",  -- message text: small / normal / large
+        textSize = "normal",  -- message text: small / normal / large / larger
+        uiScale = 100,        -- window size in percent (100, 110, 125, 140; /tg size takes 80-160)
         compactChat = false,  -- one line per message ("12:30 Name: text") instead of bubbles
         listSort = "recent",  -- conversation list: recent / name / unread (unread first, then recent)
         combatNotify = "summary", -- in combat: "all" pop-ups and sounds as usual, "summary" afterwards, "count" only
@@ -1251,6 +1252,11 @@ SlashCmdList.TELEGNOME = function(input)
         end
     elseif verb == "search" or cmd == "search" or cmd == "find" then
         TG.Search:Open(nil, rest)
+    elseif verb == "size" or cmd == "size" or verb == "scale" or cmd == "scale" then
+        local n = tonumber(rest or "")
+        if n then TG.UI:SetScaleSetting(n) end
+        TG:Print(("Window size: %d%% (/tg size 80-160)"):format(tonumber(s.uiScale) or 100))
+        if TG.Settings and TG.Settings.Refresh then TG.Settings:Refresh() end
     elseif verb == "opacity" or cmd == "opacity" then
         local n = tonumber(rest or "")
         if n then
@@ -1350,6 +1356,7 @@ SlashCmdList.TELEGNOME = function(input)
         print("  /tg search <text> - search your saved messages")
         print("  /tg sort recent | name | unread - how the conversation list is sorted")
         print("  /tg opacity <30-100> - main window opacity (" .. (s.opacity or 100) .. "%)")
+        print("  /tg size <80-160> - window size in percent (" .. (tonumber(s.uiScale) or 100) .. "%)")
         print("  /tg dnd - do not disturb (" .. onOff(s.dnd) .. ")")
         print("  /tg theme <name> - colour theme (" .. TG.Style.theme.label .. ")")
         print("  /tg business [minutes|off] - Open for business: collect whispers to your ad in Lobby > Business")

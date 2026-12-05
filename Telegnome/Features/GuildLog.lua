@@ -52,6 +52,14 @@ function L.LiveId()
     return ok and info and msgKey(info.messageId) or nil
 end
 
+-- A message the game hasn't got the text for yet: its text is the game's "Unknown" placeholder (or a hidden
+-- value addons can't read). It isn't copied and isn't marked as done, so a later try gets the real text.
+local function placeholder(text)
+    if type(text) ~= "string" or (TG.isSecret and TG.isSecret(text)) then return true end
+    return text == "" or text == UNKNOWN or text == UNKNOWNOBJECT or text == "Unknown"
+end
+L.Placeholder = placeholder
+
 local DUP_WINDOW = 600 -- seconds: same sender and text this close together is the same message
 
 local function isDup(a, b)
@@ -72,7 +80,12 @@ function L:Dedupe(th)
     local keep, removed = {}, 0
     for _, m in ipairs(th.msgs) do
         local dup = false
-        if m.saved and not m.sys then
+        -- a copied "Unknown": removed, and forgotten as loaded so the real message comes in next time
+        if m.saved and not m.sys and placeholder(m.text) then
+            dup = true
+            if m.cid and th.clubSeen then th.clubSeen[m.cid] = nil end
+        end
+        if not dup and m.saved and not m.sys then
             for i = #keep, 1, -1 do
                 local k = keep[i]
                 if (m.t or 0) - (k.t or 0) > DUP_WINDOW then break end
@@ -151,7 +164,10 @@ function L:Report(kind)
     end
     if err then say("  %s", err) return end
     local msgs, nRanges = self:Messages(clubId, streamId)
-    say("  using stream %s: %d message range(s), %d message(s) downloaded", tostring(streamId), nRanges, #msgs)
+    local unread = 0
+    for _, m in ipairs(msgs) do if not m.destroyed and placeholder(m.content) then unread = unread + 1 end end
+    say("  using stream %s: %d message range(s), %d message(s) downloaded, %d without their text yet",
+        tostring(streamId), nRanges, #msgs, unread)
     if #msgs == 0 then
         say("  Nothing yet. Try /tg guildlog load%s.", kind == "OFFICER" and " officer" or "")
         return
@@ -160,7 +176,8 @@ function L:Report(kind)
     for i = math.max(1, #msgs - 2), #msgs do
         local m = msgs[i]
         local who = m.author and m.author.name or "?"
-        local text = m.destroyed and "(deleted)" or tostring(m.content or "")
+        local text = m.destroyed and "(deleted)"
+            or (TG.isSecret and TG.isSecret(m.content) and "(hidden text)") or tostring(m.content or "")
         say("  %s %s: %s", date("%H:%M", stamp(m)), who, text:sub(1, 80))
     end
 end
@@ -301,8 +318,8 @@ function L:AutoLoad()
     for _, kind in ipairs(self.ORDER) do
         local th = TG.db.threads[self.KINDS[kind].key]
         if th then
-            local flag = kind == "GUILD" and "deduped101" or "deduped110"
-            if not th[flag] then -- copies left by the 1.0.1 test builds
+            local flag = "deduped120"
+            if not th[flag] then -- copies left by the test builds, and copied "Unknown" messages
                 th[flag] = true
                 if self:Dedupe(th) > 0 then TG.UI:OnThreadUpdated(self.KINDS[kind].key, false) end
             end
@@ -376,15 +393,48 @@ function L:Announce(missed)
     if not shown then say("%s while you were away.", what:gsub("^%l", string.upper)) end
 end
 
+-- Messages whose text wasn't there yet: try again after 10 seconds, then 1 and 5 minutes. New text for
+-- a message (CLUB_MESSAGE_UPDATED) also tries again. What arrives this way comes in quietly.
+L.RETRY = { 10, 60, 300 }
+function L:RetryLater(kind)
+    self.retries = self.retries or {}
+    local n = (self.retries[kind] or 0) + 1
+    if n > #self.RETRY then return end
+    self.retries[kind] = n
+    C_Timer.After(self.RETRY[n], function()
+        if TG.db.threads[self.KINDS[kind].key] and (self.pending or {})[kind] then
+            self:Import(kind, true)
+        end
+    end)
+end
+
+function L:OnMessageUpdated(clubId, streamId)
+    for _, kind in ipairs(self.ORDER) do
+        if (self.pending or {})[kind] and self.pending[kind] > 0 and TG.db.threads[self.KINDS[kind].key] then
+            local c, st = self:Find(kind)
+            if c == clubId and st == streamId and not self.updateQueued then
+                self.updateQueued = true
+                C_Timer.After(2, function()
+                    self.updateQueued = nil
+                    self:Import(kind, true)
+                end)
+            end
+        end
+    end
+end
+
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 pcall(ev.RegisterEvent, ev, "CLUB_MESSAGE_HISTORY_RECEIVED")
 pcall(ev.RegisterEvent, ev, "CLUB_STREAMS_LOADED")
+pcall(ev.RegisterEvent, ev, "CLUB_MESSAGE_UPDATED")
 ev:SetScript("OnEvent", function(_, event, a, b, c)
     if event == "PLAYER_ENTERING_WORLD" then
         if a or b then C_Timer.After(5, function() L:AutoLoad() end) end -- initial login or reload
     elseif event == "CLUB_MESSAGE_HISTORY_RECEIVED" then
         L:OnHistory(a, b)
+    elseif event == "CLUB_MESSAGE_UPDATED" then
+        L:OnMessageUpdated(a, b)
     elseif event == "CLUB_STREAMS_LOADED" and L.waitStreams then
         L.waitStreams = nil
         C_Timer.After(1, function() L:AutoLoad() end)
@@ -422,10 +472,12 @@ function L:Import(kind, quiet)
     end
 
     local me = UnitGUID and UnitGUID("player")
-    local added = {}
+    local added, pending = {}, 0
     for _, m in ipairs(msgs) do
         local id = msgKey(m.messageId)
-        if id and not seen[id] and not have[id] and not m.destroyed and m.content and m.content ~= "" then
+        local waiting = id and not seen[id] and not have[id] and not m.destroyed and placeholder(m.content)
+        if waiting then pending = pending + 1 end
+        if id and not waiting and not seen[id] and not have[id] and not m.destroyed then
             local t = stamp(m)
             seen[id] = t
             local a = m.author or {}
@@ -450,7 +502,13 @@ function L:Import(kind, quiet)
 
     if not quiet then
         say("Guild log: copied %d of %d saved message(s) into %s.", #added, #msgs, k.label)
+        if pending > 0 then
+            say("  %d message(s) don't have their text from the game yet; trying again shortly.", pending)
+        end
     end
+    self.pending = self.pending or {}
+    self.pending[kind] = pending
+    if pending > 0 then self:RetryLater(kind) end
     if #added > 0 then
         TG.UI:OnThreadUpdated(k.key, false)
         TG:RefreshUnread()

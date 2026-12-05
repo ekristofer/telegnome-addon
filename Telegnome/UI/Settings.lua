@@ -424,13 +424,13 @@ function O:Create()
     thName:SetPoint("LEFT", prevSw, "RIGHT", 10, 0)
     self.themeName = thName
     y = y - 32
-    index("Message text size: small, normal, large", "How big the text in conversations is.")
+    index("Message text size: small, normal, large, larger", "How big the text in conversations and the box you type in is.")
     local tsLabel = content:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     tsLabel:SetPoint("TOPLEFT", 18, y - 2)
     tsLabel:SetText("Message text")
     self.sizeRadios = {}
     local prevT = tsLabel
-    for _, opt in ipairs({ { "small", "Small" }, { "normal", "Normal" }, { "large", "Large" } }) do
+    for _, opt in ipairs({ { "small", "Small" }, { "normal", "Normal" }, { "large", "Large" }, { "larger", "Larger" } }) do
         local r = S.Radio(content, opt[2])
         r:SetPoint("LEFT", prevT, "RIGHT", prevT == tsLabel and 14 or 12, prevT == tsLabel and 0 or -1)
         r.value = opt[1]
@@ -441,6 +441,26 @@ function O:Create()
         end)
         prevT = r.label
         self.sizeRadios[#self.sizeRadios + 1] = r
+    end
+    y = y - 28
+    index("Window size: 100%, 110%, 125%, 140%", "Makes everything in the window bigger: the list, the Lobby, Settings and the text.")
+    local wsLabel = content:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    wsLabel:SetPoint("TOPLEFT", 18, y - 2)
+    wsLabel:SetText("Window size")
+    self.scaleRadios = {}
+    local prevW = wsLabel
+    for _, pct in ipairs(UI.SCALES) do
+        local r = S.Radio(content, pct .. "%")
+        r:SetPoint("LEFT", prevW, "RIGHT", prevW == wsLabel and 14 or 12, prevW == wsLabel and 0 or -1)
+        r.value = pct
+        r:SetScript("OnClick", function()
+            UI:SetScaleSetting(pct)
+            O:Refresh()
+        end)
+        S.Tooltip(r, "Window size", "Makes everything in the window bigger, not just the messages: the list, "
+            .. "the Lobby, Settings and the buttons. The window stays where it is. Also /tg size 125")
+        prevW = r.label
+        self.scaleRadios[#self.scaleRadios + 1] = r
     end
     y = y - 28
     index("Sort list by", "How conversations are sorted in the lists.")
@@ -1023,6 +1043,7 @@ function O:Refresh()
     end
     self.themeName:SetText(S.theme.label)
     for _, r in ipairs(self.sizeRadios) do r:SetChecked(r.value == (st.textSize or "normal")) end
+    for _, r in ipairs(self.scaleRadios or {}) do r:SetChecked(r.value == (tonumber(st.uiScale) or 100)) end
     for _, r in ipairs(self.sortRadios) do r:SetChecked(r.value == (st.listSort or "recent")) end
     for _, r in ipairs(self.instRadios) do r:SetChecked(r.value == (st.instanceChat or "ask")) end
     for _, r in ipairs(self.invRadios or {}) do r:SetChecked(r.value == (st.inviteAsk or "friends")) end

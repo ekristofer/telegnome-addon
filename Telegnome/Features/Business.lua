@@ -242,11 +242,25 @@ function B:SaveAd(text, name)
     table.insert(list, 1, name ~= "" and { name = name, text = text } or text)
     while #list > B.MAX_SAVED do table.remove(list) end
     TG:Print("Ad saved" .. (name ~= "" and (": " .. name) or "") .. ".")
+    if TG.Requests.OnSavedAdsChanged then TG.Requests:OnSavedAdsChanged(1) end
 end
 
 function B:DeleteSaved(i)
     local list = S().savedAds or {}
     if list[i] then table.remove(list, i) end
+    if TG.Requests.OnSavedAdsChanged then TG.Requests:OnSavedAdsChanged(nil, i) end
+end
+
+-- A saved ad gets new text and keeps its name and place.
+function B:UpdateSaved(i, text)
+    local list = S().savedAds or {}
+    local a = list[i]
+    text = strtrim(text or "")
+    if not a or text == "" then return false end
+    if type(a) == "table" then a.text = text else list[i] = text end
+    TG:Print("Saved ad updated: " .. B.AdName(list[i]) .. ".")
+    if TG.Requests.OnSavedAdsChanged then TG.Requests:OnSavedAdsChanged(i) end
+    return true
 end
 
 -- Saved: use one of them, save the current ad, or delete one.
@@ -254,10 +268,9 @@ function B:OpenSavedMenu(anchor, current, use)
     if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
     local list = S().savedAds or {}
     MenuUtil.CreateContextMenu(anchor, function(_, root)
-        root:CreateButton("Save this ad", function() B:SaveAd(current()) end)
-        root:CreateDivider()
+        -- saving has its own button (Save ad) next to this one
         if #list == 0 then
-            root:CreateTitle("|cff888888No saved ads yet|r")
+            root:CreateTitle("|cff888888No saved ads yet - use Save ad|r")
             return
         end
         root:CreateTitle("Use a saved ad")

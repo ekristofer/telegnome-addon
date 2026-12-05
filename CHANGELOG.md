@@ -7,6 +7,7 @@ Notifier
 - In Lobby > LFM, the pop-up shows the class icon before the name.
 - Whispers collected in the Lobby say so in the pop-up: "LFM" with the group finder's eye, or "Business" with a gold coin, after the name.
 - Clicking the pop-up for a Lobby whisper opens Lobby > LFM or Business with the cards, not the conversation.
+- Raid target icons ({rt1} to {rt8}, {star}, {skull} and so on) show as the icons in the pop-up and in your conversations, instead of the code.
 
 Lobby
 - In a conversation in the Lobby, the button at the top is now "Back to Lobby" (was "All requests"). It's greyed out on the Lobby page itself.
@@ -14,11 +15,19 @@ Lobby
 - The Check button on LFM cards is now called /who, and it also shows where the person is: the zone appears on the card (dimmer, with its age, after 10 minutes).
 - The top line of a card (zone, note, role) is shortened with "..." so it never runs under the buttons, also with long two-part names or a narrow window.
 - Business cards show the name and class only: no level and no /who, since they don't matter for a customer.
-- Hover your ad in Business to read all of it (the box only fits one line), with how many of the 255 characters it uses.
-- Raid target icons ({rt1} to {rt8}, {star}, {skull} and so on) show as the icons in the pop-up and in your conversations, instead of the code.
+- Business has a calmer header: one row for your ad and one button, **Post in Trade**, with an arrow next to it to pick the channel. The ad box shows the start of your ad (a long ad used to show only its end), and hovering shows all of it.
+- **Edit ad** (click your ad): your saved ads in a list on the left (click to load one, x to delete), the ad on the right with room for all 255 characters, a counter and shift-click links, **+ Save as new**, and **Save changes to "..."** when you edited a saved ad you loaded. Done or Enter keeps it, Cancel or Escape doesn't.
+
+Text size
+- Settings > Look > Window size: 100%, 110%, 125% or 140% makes everything in the window bigger (the list, the Lobby, Settings, buttons and text). The window stays where it is. Also `/tg size 80-160`.
+- Message text now has four sizes: Small, Normal, Large and a new Larger. Small is a little less small than before, and the box you type in follows the size you pick.
 
 Invites
 - The invite pop-up ("inv" whispers) and auto-invite in LFM now work for Battle.net friends too. Telegnome invites the character they're playing, and only when it's in the same WoW version as you; in the launcher or another game you get the normal pop-up instead.
+
+Guild and Officer history
+- Fixed: on a computer where the game hadn't fetched the text of older guild messages yet, they were copied in as "Unknown". Messages without their text are now skipped and tried again (after 10 seconds, 1 and 5 minutes, and when the game sends the text). Copies of "Unknown" made before are removed on login, so the real messages can come in.
+- `/tg guildlog` says how many saved messages don't have their text yet.
 
 Channels
 - Officer can't be followed (or picked for a filtered channel) when your guild rank can't read officer chat. Hover it to see why.

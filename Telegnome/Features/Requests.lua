@@ -772,6 +772,262 @@ end
 -- Overview panel
 ---------------------------------------------------------------------------
 
+-- The one-line ad box shows the start of the ad (not the end, where a long ad would leave it), and only
+-- changes when the ad does, so it doesn't jump while you look at it.
+function R.ShowAdStart(box, text)
+    text = text or ""
+    if box:GetText() ~= text then box:SetText(text) end
+    if not box:HasFocus() and box.SetCursorPosition then box:SetCursorPosition(0) end
+end
+
+-- "123 / 255": the game's limit for one chat message, counted like the game does (a link's hidden code
+-- counts too, so a link takes more room than its name).
+function R.AdCount(text)
+    return ("%d / 255"):format(#(text or ""))
+end
+
+-- Edit ad: your saved ads on the left (click one to load it, the x deletes it, + Save as new keeps the text
+-- under a name), the ad on the right with room for all 255 characters. "Save changes to ..." updates the
+-- saved ad you loaded. Done (or Enter) makes the text your ad, Cancel (or Escape) leaves it as it was.
+local ED_ROW = 20
+local ED_ROWS = 8
+
+function R:OpenAdEditor()
+    local ed = self.adEditor
+    if not ed then
+        ed = CreateFrame("Frame", "TelegnomeAdEditor", UI.frame or UIParent, "BackdropTemplate")
+        ed:SetSize(580, 262)
+        ed:SetFrameStrata("DIALOG")
+        ed:SetToplevel(true)
+        ed:EnableMouse(true)
+        ed:SetClampedToScreen(true)
+        S.Outer(ed)
+        ed.st = {} -- which saved ad is loaded, and how far the list is scrolled
+        tinsert(UISpecialFrames, "TelegnomeAdEditor") -- Escape closes it
+
+        local title = ed:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        title:SetPoint("TOPLEFT", 16, -14)
+        title:SetText("Edit ad")
+        local close = S.Button(ed, "x", 22, 22)
+        close:SetPoint("TOPRIGHT", -10, -10)
+
+        -- saved ads
+        local list = CreateFrame("Frame", nil, ed, "BackdropTemplate")
+        list:SetPoint("TOPLEFT", 14, -44)
+        list:SetSize(170, ED_ROW * ED_ROWS + 52)
+        S.Inset(list, true)
+        local lh = list:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        lh:SetPoint("TOPLEFT", 8, -7)
+        lh:SetText("Saved ads")
+        ed.empty = list:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        ed.empty:SetPoint("TOPLEFT", 8, -26)
+        ed.empty:SetPoint("RIGHT", -8, 0)
+        ed.empty:SetJustifyH("LEFT")
+        ed.empty:SetText("None yet. Write an ad and press + Save as new.")
+        ed.rows = {}
+        for i = 1, ED_ROWS do
+            local row = CreateFrame("Button", nil, list)
+            row:SetHeight(ED_ROW)
+            row:SetPoint("TOPLEFT", 4, -22 - (i - 1) * ED_ROW)
+            row:SetPoint("RIGHT", -4, 0)
+            local hl = row:CreateTexture(nil, "HIGHLIGHT")
+            hl:SetAllPoints()
+            hl:SetColorTexture(1, 1, 1, 0.08)
+            row.sel = row:CreateTexture(nil, "BACKGROUND")
+            row.sel:SetAllPoints()
+            row.sel:SetColorTexture(1, 0.82, 0, 0.14)
+            row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            row.label:SetPoint("LEFT", 6, 0)
+            row.label:SetPoint("RIGHT", -20, 0)
+            row.label:SetJustifyH("LEFT")
+            row.label:SetWordWrap(false)
+            row.del = CreateFrame("Button", nil, row)
+            row.del:SetSize(16, 16)
+            row.del:SetPoint("RIGHT", -2, 0)
+            local x = row.del:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+            x:SetPoint("CENTER")
+            x:SetText("x")
+            row.del:SetScript("OnClick", function() if row.index then TG.Business:DeleteSaved(row.index) end end)
+            S.Tooltip(row.del, "Delete", "Deletes this saved ad.")
+            row.del:Hide()
+            row:SetScript("OnEnter", function(r)
+                r.del:Show()
+                local a = r.index and (TG.db.settings.savedAds or {})[r.index]
+                if a then
+                    GameTooltip:SetOwner(r, "ANCHOR_RIGHT")
+                    GameTooltip:SetText(TG.Business.AdName(a))
+                    GameTooltip:AddLine(TG.Business.PlainAd(TG.Business.AdText(a), 255), 1, 1, 1, true)
+                    GameTooltip:Show()
+                end
+            end)
+            row:SetScript("OnLeave", function(r)
+                GameTooltip:Hide()
+                if not r.del:IsMouseOver() then r.del:Hide() end
+            end)
+            row.del:SetScript("OnLeave", function() if not row:IsMouseOver() then row.del:Hide() end end)
+            row:SetScript("OnClick", function(r) if r.index then R:LoadSavedAd(r.index) end end)
+            ed.rows[i] = row
+        end
+        list:EnableMouseWheel(true)
+        list:SetScript("OnMouseWheel", function(_, delta)
+            local n = #(TG.db.settings.savedAds or {})
+            ed.st.offset = math.max(0, math.min(math.max(0, n - ED_ROWS), (ed.st.offset or 0) - delta))
+            R:RefreshAdEditor()
+        end)
+        local saveNew = S.Button(list, "+ Save as new", 150, 22)
+        saveNew:SetPoint("BOTTOM", 0, 6)
+        saveNew:SetScript("OnClick", function() TG.Business:SaveAd(ed.box:GetText()) end)
+        S.Tooltip(saveNew, "Save as new", "Keeps the text in the box as a new saved ad, under a name you choose.")
+
+        -- the ad
+        local boxBg = CreateFrame("Frame", nil, ed, "BackdropTemplate")
+        boxBg:SetPoint("TOPLEFT", list, "TOPRIGHT", 10, 0)
+        boxBg:SetPoint("RIGHT", -14, 0)
+        boxBg:SetHeight(128)
+        S.Inset(boxBg, true)
+        local box = CreateFrame("EditBox", nil, boxBg)
+        box:SetPoint("TOPLEFT", 8, -6)
+        box:SetPoint("BOTTOMRIGHT", -8, 6)
+        box:SetMultiLine(true)
+        box:SetFontObject(ChatFontNormal)
+        box:SetAutoFocus(false)
+        box:SetMaxLetters(255)
+        if box.SetMaxBytes then box:SetMaxBytes(255) end
+        boxBg:EnableMouse(true)
+        boxBg:SetScript("OnMouseDown", function() box:SetFocus() end)
+        ed.box = box
+
+        local count = ed:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        count:SetPoint("TOPLEFT", boxBg, "BOTTOMLEFT", 4, -6)
+        ed.count = count
+        local hint = ed:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        hint:SetPoint("TOPRIGHT", boxBg, "BOTTOMRIGHT", -4, -6)
+        hint:SetText("Shift-click a profession or item to add its link")
+
+        local update = S.Button(ed, "Save changes", 200, 22)
+        update:SetPoint("TOPLEFT", boxBg, "BOTTOMLEFT", 0, -28)
+        update:SetScript("OnClick", function()
+            if ed.st.loaded and TG.Business:UpdateSaved(ed.st.loaded, box:GetText()) then R:RefreshAdEditor() end
+        end)
+        S.Tooltip(update, "Save changes", "Updates the saved ad you loaded with the text in the box. "
+            .. "Use + Save as new to keep it as another ad instead.")
+        ed.update = update
+
+        box:SetScript("OnTextChanged", function(b)
+            -- one line in chat: a pasted line break becomes a space
+            local t = b:GetText() or ""
+            if t:find("[\r\n]") then
+                local pos = b:GetCursorPosition()
+                b:SetText((t:gsub("[\r\n]+", " ")))
+                b:SetCursorPosition(pos)
+                return
+            end
+            count:SetText(R.AdCount(t))
+            if #t >= 240 then count:SetTextColor(1, 0.5, 0.3) else count:SetTextColor(0.75, 0.75, 0.75) end
+            R:RefreshAdEditor()
+        end)
+
+        local save = S.Button(ed, "Done", 80, 24, true)
+        save:SetPoint("BOTTOMRIGHT", -14, 12)
+        local cancel = S.Button(ed, "Cancel", 80, 24)
+        cancel:SetPoint("RIGHT", save, "LEFT", -6, 0)
+        ed.save = save
+
+        local function done(keep)
+            if keep then
+                local s = TG.db.settings
+                s.ads = s.ads or {}
+                s.ads[1] = box:GetText() or ""
+                if R.biz and R.biz.ad then R.ShowAdStart(R.biz.ad, s.ads[1]) end
+            end
+            box:ClearFocus()
+            ed:Hide()
+        end
+        ed.done = done
+        save:SetScript("OnClick", function() done(true) end)
+        cancel:SetScript("OnClick", function() done(false) end)
+        close:SetScript("OnClick", function() done(false) end)
+        box:SetScript("OnEnterPressed", function() done(true) end)
+        box:SetScript("OnEscapePressed", function() done(false) end)
+        TG.Business.linkBoxes[#TG.Business.linkBoxes + 1] = box
+        self.adEditor = ed
+    end
+    ed:ClearAllPoints()
+    if self.panel and self.panel:IsShown() then
+        ed:SetPoint("TOP", self.panel, "TOP", 0, -30)
+    else
+        ed:SetPoint("CENTER", UIParent, "CENTER")
+    end
+    local text = (TG.db.settings.ads or {})[1] or ""
+    ed.st.loaded, ed.st.offset = nil, 0
+    -- the current ad is one of the saved ones: that one is selected
+    for i, a in ipairs(TG.db.settings.savedAds or {}) do
+        if TG.Business.AdText(a) == text and text ~= "" then ed.st.loaded = i break end
+    end
+    ed.box:SetText(text)
+    ed.count:SetText(R.AdCount(text))
+    ed:Show()
+    ed:Raise()
+    ed.box:SetFocus()
+    ed.box:SetCursorPosition(#text)
+    self:RefreshAdEditor()
+end
+
+-- Puts a saved ad in the box (not your ad yet: Done does that).
+function R:LoadSavedAd(i)
+    local ed = self.adEditor
+    local a = ed and (TG.db.settings.savedAds or {})[i]
+    if not a then return end
+    ed.st.loaded = i
+    local text = TG.Business.AdText(a) or ""
+    ed.box:SetText(text)
+    ed.box:SetCursorPosition(#text)
+    ed.box:SetFocus()
+    self:RefreshAdEditor()
+end
+
+-- Saved ads changed (saved, updated, deleted): the list follows. A new ad is saved at the top, so it becomes
+-- the loaded one; deleting the loaded one (or one above it) moves the selection along.
+function R:OnSavedAdsChanged(loaded, deleted)
+    local ed = self.adEditor
+    if not (ed and ed:IsShown()) then return end
+    if loaded then
+        ed.st.loaded = loaded
+    elseif deleted and ed.st.loaded then
+        if ed.st.loaded == deleted then ed.st.loaded = nil elseif ed.st.loaded > deleted then ed.st.loaded = ed.st.loaded - 1 end
+    end
+    self:RefreshAdEditor()
+end
+
+function R:RefreshAdEditor()
+    local ed = self.adEditor
+    if not (ed and ed.rows) then return end
+    local list = TG.db.settings.savedAds or {}
+    ed.st.offset = math.max(0, math.min(ed.st.offset or 0, math.max(0, #list - ED_ROWS)))
+    for i, row in ipairs(ed.rows) do
+        local idx = i + ed.st.offset
+        local a = list[idx]
+        row.index = a and idx or nil
+        if a then
+            row.label:SetText(TG.Business.AdName(a))
+            row.sel:SetShown(ed.st.loaded == idx)
+            row:Show()
+        else
+            row:Hide()
+        end
+    end
+    ed.empty:SetShown(#list == 0)
+    -- "Save changes to Alchemy LFW": only when a loaded saved ad has been edited
+    local a = ed.st.loaded and list[ed.st.loaded]
+    local changed = a and (ed.box:GetText() or "") ~= (TG.Business.AdText(a) or "")
+    if a then
+        local name = TG.Business.AdName(a)
+        if #name > 18 then name = TG.Utf8Left(name, 16) .. "..." end
+        ed.update:SetText(('Save changes to "%s"'):format(name))
+    end
+    ed.update:SetShown(changed and true or false)
+end
+
 -- "Level 70 Mage", "Mage - level unknown", ...
 function R.Describe(th)
     local class = th.class and ((LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[th.class]) or th.class)
@@ -1070,26 +1326,32 @@ function R:Create()
     adL:SetPoint("TOPLEFT", 16, -46)
     adL:SetText("Ad")
     biz.adLabel = adL
-    local post = S.Button(f, "Post", 70, 24, true)
-    post:SetPoint("TOPRIGHT", -14, -40)
-    post:SetScript("OnClick", function() TG.Business:Post(1) end)
-    S.Tooltip(post, "Post the ad", "Sends your ad once. The game needs a click for every post, so it never repeats on "
-        .. "its own.")
-    biz.post = post
-    local chan = S.Button(f, "", 130, 24)
-    chan:SetPoint("RIGHT", post, "LEFT", -6, 0)
-    dropdown(chan)
+    -- the ad row: the ad (a preview: clicking opens Edit ad), then a split button: "Post in Guild" posts,
+    -- the arrow next to it picks the channel
+    local chan = S.Button(f, "", 24, 24)
+    chan:SetPoint("TOPRIGHT", -14, -40)
+    local chanArrow = chan:CreateTexture(nil, "OVERLAY")
+    chanArrow:SetSize(12, 12)
+    chanArrow:SetPoint("CENTER")
+    chanArrow:SetTexture(S.CHEV_DOWN)
     chan:SetScript("OnClick", function(s) TG.Business:OpenChannelMenu(s, function() R:Refresh() end) end)
     S.Tooltip(chan, "Where it goes", "Trade, Say, Yell, Guild or any channel you're in.")
     biz.chan = chan
-    local saved = S.Button(f, "Saved ads", 100, 24)
-    saved:SetPoint("RIGHT", chan, "LEFT", -6, 0)
-    dropdown(saved)
-    S.Tooltip(saved, "Saved ads", "Save this ad for another time, or put a saved one in the box.")
-    biz.saved = saved
+    local post = S.Button(f, "Post", 130, 24, true)
+    post:SetPoint("RIGHT", chan, "LEFT", -2, 0)
+    post:SetScript("OnClick", function() TG.Business:Post(1) end)
+    S.Tooltip(post, "Post the ad", "Sends your ad once. The game needs a click for every post, so it never repeats on "
+        .. "its own. The arrow next to it picks where it goes.")
+    biz.post = post
     local ad = S.EditBox(f)
     ad:SetPoint("TOPLEFT", 44, -40)
-    ad:SetPoint("RIGHT", saved, "LEFT", -6, 0)
+    ad:SetPoint("RIGHT", post, "LEFT", -8, 0)
+    ad:SetTextInsets(8, 26, 0, 0)
+    local pencil = ad:CreateTexture(nil, "OVERLAY")
+    pencil:SetSize(14, 14)
+    pencil:SetPoint("RIGHT", -7, 0)
+    pencil:SetTexture("Interface\\Buttons\\UI-GuildButton-PublicNote-Up")
+    pencil:SetAlpha(0.8)
     ad:SetHeight(24)
     ad:SetMaxLetters(255)
     if ad.SetMaxBytes then ad:SetMaxBytes(255) end
@@ -1106,28 +1368,22 @@ function R:Create()
         local text = b:GetText() or ""
         if text == "" then
             GameTooltip:SetText("Your ad")
-            GameTooltip:AddLine("Click here and shift-click your profession or an item to add its link.", 1, 1, 1, true)
+            GameTooltip:AddLine("Click to write your ad, or to pick one of your saved ads.", 1, 1, 1, true)
         else
             GameTooltip:SetText("Your ad", 1, 0.82, 0)
             GameTooltip:AddLine(text, 1, 1, 1, true)
-            local n = #(text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h(.-)|h", "%1"))
-            GameTooltip:AddLine(("%d of 255 characters in chat"):format(math.min(n, 255)), 0.6, 0.6, 0.6)
+            GameTooltip:AddLine(R.AdCount(text) .. "  -  click to edit", 0.6, 0.6, 0.6)
         end
         GameTooltip:SetMinimumWidth(280)
         GameTooltip:Show()
     end)
     ad:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    TG.Business.linkBoxes[#TG.Business.linkBoxes + 1] = ad
-    biz.ad = ad
-    saved:SetScript("OnClick", function(b)
-        TG.Business:OpenSavedMenu(b, function() return ad:GetText() end, function(text)
-            local s = TG.db.settings
-            s.ads = s.ads or {}
-            s.ads[1] = text
-            ad:SetText(text)
-            ad:ClearFocus()
-        end)
+    ad:SetScript("OnEditFocusGained", function(b)
+        b:ClearFocus()
+        GameTooltip:Hide()
+        R:OpenAdEditor()
     end)
+    biz.ad = ad
     self.biz = biz
 
     local dot = S.Dot(f, 8)
@@ -1325,8 +1581,12 @@ function R:ApplyView()
         self.status:SetPoint("RIGHT", self.biz.dur, "LEFT", -12, 0)
         self.biz.start:SetText(s.business and "Stop" or "Start")
         self.biz.dur:SetText(TG.Business.DurationLabel())
-        self.biz.chan:SetText("To " .. TG.Business.ChannelLabel())
-        if not self.biz.ad:HasFocus() then self.biz.ad:SetText((s.ads or {})[1] or "") end
+        -- "Post in Guild", as wide as it needs (within limits)
+        local post = self.biz.post
+        post:SetText("Post in " .. TG.Business.ChannelLabel())
+        local w = post.fs and tonumber(post.fs:GetStringWidth())
+        if w then post:SetWidth(math.max(110, math.min(190, w + 28))) end
+        R.ShowAdStart(self.biz.ad, (s.ads or {})[1] or "")
     elseif hosting then
         self.status:SetPoint("RIGHT", self.manual, "LEFT", -12, 0)
     else
@@ -1638,6 +1898,7 @@ function R:ClosePanel(quiet)
     if not self:IsPanelShown() then return end
     self.panel:Hide()
     UI:UpdateNewButton()
+    if self.adEditor then self.adEditor:Hide() end
     if not quiet and UI.frame:IsShown() and UI.selected and UI.tab == "queue" then
         UI:Select(UI.selected)
     end

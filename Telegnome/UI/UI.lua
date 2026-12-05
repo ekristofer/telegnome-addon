@@ -179,6 +179,7 @@ function UI:Create()
     tinsert(UISpecialFrames, "TelegnomeFrame") -- Escape closes it
     self.frame = f
     self:ApplyOpacity()
+    self:ApplyScale(true)
 
     -- Drag handle over the title bar. It sits above the frame's own art, and the title and its cogs are on it.
     local bar = CreateFrame("Frame", nil, f)
@@ -607,6 +608,7 @@ function UI:Create()
         end
     end)
     self.input = input
+    self:ApplyTextSize() -- the box you type in uses the message text size too
 
     -- Grey hint in the empty message box: who you're writing to, and how to send.
     local placeholder = input:CreateFontString(nil, "ARTWORK", "GameFontDisable")
@@ -2164,15 +2166,48 @@ function UI:ApplyChatStyle()
     if self.selected and TG.db.threads[self.selected] then self:Select(self.selected) end
 end
 
--- Message text size (Settings > Look): the chat font, two points smaller or larger.
-local TEXT_SIZES = { small = -2, normal = 0, large = 2 }
+-- Message text size (Settings > Look): the game's chat font, smaller or larger. The box you type in follows it.
+UI.TEXT_SIZES = { small = -1, normal = 0, large = 2, larger = 4 }
 
 function UI:ApplyTextSize()
     if not self.msgs or not ChatFontNormal then return end
     local path, size, flags = ChatFontNormal:GetFont()
     if type(path) ~= "string" or type(size) ~= "number" then return end
-    local delta = TEXT_SIZES[TG.db and TG.db.settings.textSize or "normal"] or 0
-    self.msgs:SetBodyFont(path, math.max(8, math.floor(size + 0.5) + delta), flags or "")
+    local delta = self.TEXT_SIZES[TG.db and TG.db.settings.textSize or "normal"] or 0
+    local px = math.max(8, math.floor(size + 0.5) + delta)
+    self.msgs:SetBodyFont(path, px, flags or "")
+    if self.input and self.input.SetFont then
+        self.input:SetFont(path, px, flags or "")
+        self.input:SetHeight(math.min(38, math.max(30, px + 16))) -- the messages start 52 above the bottom
+    end
+end
+
+-- Window size (Settings > Look): everything in the window bigger, list, Lobby and Settings included.
+UI.SCALES = { 100, 110, 125, 140 }
+
+function UI:ApplyScale(first)
+    local f = self.frame
+    if not f then return end
+    local pct = tonumber(TG.db and TG.db.settings.uiScale) or 100
+    pct = math.max(80, math.min(160, pct))
+    local new = pct / 100
+    if math.abs((f:GetScale() or 1) - new) < 0.001 then return end
+    -- keep the window where it is on screen: its centre stays put while it grows or shrinks
+    local cx, cy = f:GetCenter()
+    local before = f:GetEffectiveScale()
+    f:SetScale(new)
+    if not first and type(cx) == "number" and type(cy) == "number" and type(before) == "number" then
+        local after = f:GetEffectiveScale()
+        f:ClearAllPoints()
+        f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx * before / after, cy * before / after)
+        self:SavePos()
+    end
+end
+
+function UI:SetScaleSetting(pct)
+    pct = math.floor((tonumber(pct) or 100) + 0.5)
+    TG.db.settings.uiScale = math.max(80, math.min(160, pct))
+    self:ApplyScale()
 end
 
 -- Main window opacity (Settings > Look). The notifier and minimap button aren't affected.
