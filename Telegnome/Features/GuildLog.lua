@@ -60,11 +60,46 @@ local function placeholder(text)
 end
 L.Placeholder = placeholder
 
-local DUP_WINDOW = 600 -- seconds: same sender and text this close together is the same message
+-- How far this computer's clock is from the server's (seconds). Live messages are stamped with the computer's
+-- clock and saved ones come with the server's time, so saved times get this added (1.2.1). 0 if unknown.
+function L.Offset()
+    if type(GetServerTime) ~= "function" then return 0 end
+    local ok, s = pcall(GetServerTime)
+    if not ok or type(s) ~= "number" or s <= 0 then return 0 end
+    return time() - s
+end
 
+local DUP_WINDOW = 120 -- seconds: same sender and text this close together is the same message
+local HIDDEN_WINDOW = 5 -- seconds: a hidden saved message and a live one from the same sender this close
+
+-- Hidden text: the game gives saved guild messages as a code like "|Kw112|k" instead of the text. The game
+-- shows the text for it, but only until you log out or reload; after that it shows "Unknown" (1.2.1).
+local function hidden(text)
+    return type(text) == "string" and text:find("|K", 1, true) ~= nil
+end
+L.Hidden = hidden
+
+-- The same message? Same club id: yes. Two saved messages with different ids: no (someone wrote the same
+-- thing twice). A hidden saved message and a live one not matched yet (no id): same sender, a few seconds
+-- apart. Otherwise (a live copy, whose id may be missing): same sender and text, close in time.
 local function isDup(a, b)
+    if a.cid and a.cid == b.cid then return true end
+    if a.saved and b.saved and a.cid and b.cid then return false end
+    local ha, hb = hidden(a.text), hidden(b.text)
+    if ha ~= hb then
+        local plain = ha and b or a
+        return not plain.cid and a.from ~= nil and b.from ~= nil and norm(a.from) == norm(b.from)
+            and math.abs((a.t or 0) - (b.t or 0)) <= HIDDEN_WINDOW
+    end
     return a.text == b.text and math.abs((a.t or 0) - (b.t or 0)) <= DUP_WINDOW
         and (not a.from or not b.from or norm(a.from) == norm(b.from))
+end
+L.IsDup = isDup
+
+-- Two copies of one message: the one kept gets the club id and the readable text.
+local function merge(keep, other)
+    keep.cid = keep.cid or other.cid
+    if hidden(keep.text) and not hidden(other.text) then keep.text = other.text end
 end
 
 local function kindOf(kind)
@@ -85,11 +120,16 @@ function L:Dedupe(th)
             dup = true
             if m.cid and th.clubSeen then th.clubSeen[m.cid] = nil end
         end
-        if not dup and m.saved and not m.sys then
+        -- a copy needs at least one saved message in the pair: two live ones are someone repeating themselves
+        if not dup and not m.sys then
             for i = #keep, 1, -1 do
                 local k = keep[i]
                 if (m.t or 0) - (k.t or 0) > DUP_WINDOW then break end
-                if not k.sys and (m.cid and k.cid and m.cid == k.cid or isDup(m, k)) then dup = true break end
+                if not k.sys and (m.saved or k.saved) and isDup(m, k) then
+                    merge(k, m)
+                    dup = true
+                    break
+                end
             end
         end
         if dup then removed = removed + 1 else keep[#keep + 1] = m end
@@ -147,8 +187,60 @@ function L:Messages(clubId, streamId)
     return out, #ranges
 end
 
+-- The message's time on this computer's clock, like live messages.
 local function stamp(m)
-    return math.floor((m.messageId.epoch or 0) / 1000000)
+    return math.floor((m.messageId.epoch or 0) / 1000000) + L.Offset()
+end
+
+-- A live guild or officer message that was already loaded from the saved history (it came in as a saved
+-- message a moment before the chat event): true means don't add it again.
+function L:IsCopy(key, text, from, cid)
+    local th = TG.db.threads[key]
+    if not th then return false end
+    local live = { t = time(), text = text, from = from, cid = cid }
+    for i = #th.msgs, 1, -1 do
+        local x = th.msgs[i]
+        if (x.t or 0) < live.t - DUP_WINDOW then break end
+        if x.saved and not x.sys and isDup(x, live) then
+            if hidden(x.text) then
+                merge(x, live) -- the saved copy gets the readable text
+                TG.UI:OnThreadUpdated(key, false)
+            end
+            return true
+        end
+    end
+    return false
+end
+
+-- Hidden saved messages from an earlier session now show as "Unknown": removed and forgotten as loaded, so
+-- loading the history again brings them back with codes that work in this session. Returns how many.
+function L:DropHidden(th)
+    local keep, removed = {}, 0
+    for _, m in ipairs(th.msgs) do
+        if m.saved and not m.sys and hidden(m.text) then
+            removed = removed + 1
+            if m.cid and th.clubSeen then th.clubSeen[m.cid] = nil end
+        else
+            keep[#keep + 1] = m
+        end
+    end
+    if removed > 0 then th.msgs = keep end
+    return removed
+end
+
+-- Saved messages loaded before 1.2.1 have the server's time: move them to this computer's clock (once),
+-- then remove the copies that this shows up.
+function L:FixTimes(th)
+    if th.timeFix121 then return 0 end
+    th.timeFix121 = true
+    local off = L.Offset()
+    if off ~= 0 then
+        for _, m in ipairs(th.msgs) do
+            if m.saved and not m.lt then m.t = (m.t or 0) + off end
+        end
+        table.sort(th.msgs, function(x, y) return (x.t or 0) < (y.t or 0) end)
+    end
+    return self:Dedupe(th)
 end
 
 function L:Report(kind)
@@ -319,11 +411,15 @@ function L:AutoLoad()
         local th = TG.db.threads[self.KINDS[kind].key]
         if th then
             local flag = "deduped120"
+            local last = lastTime(th) -- before dropping: what comes back isn't "missed"
+            local removed = self:DropHidden(th) -- every login and reload: old codes no longer work
             if not th[flag] then -- copies left by the test builds, and copied "Unknown" messages
                 th[flag] = true
-                if self:Dedupe(th) > 0 then TG.UI:OnThreadUpdated(self.KINDS[kind].key, false) end
+                removed = removed + self:Dedupe(th)
             end
-            todo[#todo + 1] = { kind = kind, last = lastTime(th) }
+            removed = removed + self:FixTimes(th) -- once: saved times to this computer's clock, then copies
+            if removed > 0 then TG.UI:OnThreadUpdated(self.KINDS[kind].key, false) end
+            todo[#todo + 1] = { kind = kind, last = last }
         end
     end
     if #todo == 0 then return end
@@ -443,7 +539,7 @@ end)
 
 -- Copies the loaded messages into the chat with their real times. A message is skipped when it is already
 -- there: same club id (live messages carry it), already copied before, or the same sender and text within
--- 10 minutes. Returns the copied messages.
+-- 2 minutes of a live copy. Returns the copied messages.
 function L:Import(kind, quiet)
     kind = kindOf(kind)
     local k = self.KINDS[kind]
@@ -482,13 +578,17 @@ function L:Import(kind, quiet)
             seen[id] = t
             local a = m.author or {}
             local msg = {
-                t = t, text = m.content, cls = classFile(a.classID), cid = id, saved = true,
+                t = t, text = m.content, cls = classFile(a.classID), cid = id, saved = true, lt = true,
                 from = a.name and (Ambiguate and Ambiguate(a.name, "short") or a.name) or nil,
                 out = (a.isSelf or (me and a.guid == me)) or nil,
             }
             local dup = false
             for _, x in ipairs(th.msgs) do
-                if not x.sys and isDup(x, msg) then dup = true break end
+                if not x.sys and isDup(x, msg) then
+                    merge(x, msg) -- a live copy gets the id, so it is matched only once
+                    dup = true
+                    break
+                end
             end
             if not dup then
                 th.msgs[#th.msgs + 1] = msg

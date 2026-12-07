@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.1
+
+Guild and Officer history
+- Fixed "Unknown" messages in Guild and Officer chat. The game hands saved messages over as a hidden code (like `|Kw112|k`) instead of the text; the game shows the text for it only until you log out or reload, after that it shows "Unknown". On every login and reload, saved messages with old codes are now removed and loaded again with codes that work (the last 7 days); they don't count as missed messages again.
+- A saved message and the same message caught live are now matched by sender and time (within 5 seconds) when the saved one is hidden, so it isn't added twice. When the live message comes in after the saved one, the saved one gets the readable text.
+- Fixed messages showing twice in Guild or Officer chat. Messages loaded from the saved history used the server's time while messages that came in live used your computer's clock, so with a computer clock a few minutes off the two copies weren't recognised as one. Saved messages now get your computer's time, so they also show at the right time and in the right order.
+- A message that comes in live is skipped when the saved history already brought it in.
+- Copies are now only matched within 2 minutes (was 10), and two saved messages with different message ids are never treated as copies, so someone writing the same thing twice keeps both.
+- Existing copies are cleaned up once after the update, and saved messages loaded by earlier versions are moved to your computer's time.
+
 ## 1.2.0
 
 Notifier

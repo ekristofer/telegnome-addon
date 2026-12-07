@@ -391,10 +391,16 @@ function C:OnEvent(event, ...)
     local from = Ambiguate and Ambiguate(sender or "?", "short") or sender
     local cls = TG:ClassFromGUID(guid)
     if event == "CHAT_MSG_RAID_WARNING" then text = "[Raid Warning] " .. text end
+    local cid = (event == "CHAT_MSG_GUILD" or event == "CHAT_MSG_OFFICER") and TG.GuildLog and TG.GuildLog.LiveId() or nil
+    -- guild and officer: skip it when the saved history already brought it in
+    if followed and (event == "CHAT_MSG_GUILD" or event == "CHAT_MSG_OFFICER") and TG.GuildLog
+        and TG.GuildLog:IsCopy(key, text, from, cid) then
+        followed = false
+    end
     if followed then
         TG:AddMessage(key, { kind = "CHANNEL" }, outgoing, text, {
             from = from, cls = cls, alert = (not outgoing) and C.MatchKeyword(text, TG.db.threads[key]) or nil,
-            cid = (event == "CHAT_MSG_GUILD" or event == "CHAT_MSG_OFFICER") and TG.GuildLog and TG.GuildLog.LiveId() or nil,
+            cid = cid,
         })
     end
     -- filtered copies: messages with their words, and what you sent from that copy

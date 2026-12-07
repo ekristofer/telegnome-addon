@@ -242,7 +242,10 @@ Telegnome/               the addon folder (this is what goes into AddOns)
 docs/                    images for this README
 ```
 
-**Releasing:** bump `## Version` in `Telegnome/Telegnome.toc`, add a line to `CHANGELOG.md`, then push a matching tag (for example `v0.5.0`). The GitHub Action checks that the tag matches the TOC version, zips the `Telegnome` folder and attaches it to a new release.
+**Releasing:** bump `## Version` in `Telegnome/Telegnome.toc`, add the version to both changelogs, then push a matching tag (for example `v0.5.0`). The GitHub Action checks that the tag matches the TOC version, zips the `Telegnome` folder and attaches it to a new release.
+
+- `CHANGELOG.md` is the full list for GitHub: every change, with settings and commands.
+- `CHANGELOG_CURSEFORGE.md` is the short list for players, used on CurseForge: new features and fixes in plain words, no commands or settings paths. Paste the newest version's section when you upload.
 
 ## License
 
