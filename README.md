@@ -247,6 +247,10 @@ docs/                    images for this README
 - `CHANGELOG.md` is the full list for GitHub: every change, with settings and commands.
 - `CHANGELOG_CURSEFORGE.md` is the short list for players, used on CurseForge: new features and fixes in plain words, no commands or settings paths. Paste the newest version's section when you upload.
 
+## Tests
+
+The `tests` folder has automated checks that load the addon in a stand-in for the WoW client and drive it like the game would. Run them with `pip install lupa` and `python3 tests/run_tests.py`; see `tests/README.md`. They aren't part of the release zip.
+
 ## License
 
 [MIT](LICENSE)

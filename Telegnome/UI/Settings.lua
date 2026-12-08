@@ -661,8 +661,8 @@ function O:Create()
         .. "0 shows everything.")
     gap(4)
 
-    section("Dungeons and raids")
-    index("In dungeons and raids: ask, always follow, never", "Follow Party or Raid chat while you're inside.")
+    section("Dungeons, raids and battlegrounds")
+    index("In dungeons, raids and battlegrounds: ask, always follow, never", "Follow Party or Raid chat while you're inside.")
     local inLabel = content:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     inLabel:SetPoint("TOPLEFT", 18, y - 2)
     inLabel:SetText("Follow Party or Raid chat")
@@ -676,8 +676,8 @@ function O:Create()
             TG.db.settings.instanceChat = opt[1]
             O:Refresh()
         end)
-        S.Tooltip(r, "Dungeons and raids", "Follow Party chat in a dungeon, or Raid chat in a raid (and Instance "
-            .. "chat), until you leave. It's pinned at the top of Chats while you're inside. Ask: a pop-up "
+        S.Tooltip(r, "Dungeons, raids and battlegrounds", "Follow Party chat in a dungeon, or Raid chat in a raid, a "
+            .. "battleground or when you're in a raid group (and Instance chat), until you leave. It's pinned at the top of Chats while you're inside. Ask: a pop-up "
             .. "you click when you enter.")
         prevI = r.label
         self.instRadios[#self.instRadios + 1] = r

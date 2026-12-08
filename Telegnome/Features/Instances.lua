@@ -1,6 +1,6 @@
--- Telegnome: dungeons, raids and combat.
---   Entering a dungeon or raid offers to follow its group chat (Party or Raid, and Instance) until you
---   leave; it's pinned at the top of the All tab while you're inside, with an "Entered ..." line.
+-- Telegnome: dungeons, raids, battlegrounds and combat.
+--   Entering a dungeon, raid, battleground or arena offers to follow its group chat (Party or Raid, and
+--   Instance) until you leave. In a raid group it's Raid chat, also in a dungeon (1.3.0); it's pinned at the top of the All tab while you're inside, with an "Entered ..." line.
 --   In combat, pop-ups and sounds wait; one summary pop-up comes when the fight is over.
 
 local _, ns = ...
@@ -8,11 +8,22 @@ local TG = ns.TG
 local D = {}
 TG.Instances = D
 
--- The chats that belong to each kind of instance. Group finder groups use Instance chat, premade groups
--- use Party or Raid, so both are followed.
+-- The chats for a group. Group finder groups and battlegrounds use Instance chat, premade groups use
+-- Party or Raid, so both are followed.
 local CHATS = { party = { "PARTY", "INSTANCE_CHAT" }, raid = { "RAID", "INSTANCE_CHAT" } }
-local WORD = { party = "dungeon", raid = "raid" }
+local WORD = { party = "dungeon", raid = "raid", pvp = "battleground", arena = "arena" }
 local MAIN = { party = "Party", raid = "Raid" }
+
+-- "raid" or "party": which chats to follow. A raid, a battleground or a raid group gets Raid chat (also
+-- when the raid group goes into a dungeon); otherwise Party chat.
+function D.GroupFor(itype)
+    if itype == "raid" or itype == "pvp" then return "raid" end
+    if IsInRaid then
+        local ok, raid = pcall(IsInRaid)
+        if ok and raid then return "raid" end
+    end
+    return "party"
+end
 
 local function clean(v)
     if type(v) ~= "string" or v == "" then return nil end
@@ -24,7 +35,7 @@ end
 function D.Where()
     if not IsInInstance then return nil end
     local ok, inside, itype = pcall(IsInInstance)
-    if not ok or not inside or not CHATS[itype] then return nil end
+    if not ok or not inside or not WORD[itype] then return nil end
     local name = GetInstanceInfo and clean((GetInstanceInfo()))
     return itype, name
 end
@@ -40,7 +51,7 @@ function D:Check()
     if itype then
         if cur and cur.type == itype and cur.name == name then return end -- same place (a reload, a new zone inside)
         if cur then self:Leave() end
-        TG.db.instance = { type = itype, name = name, keys = {} }
+        TG.db.instance = { type = itype, name = name, keys = {}, group = D.GroupFor(itype) }
         self:Entered()
     elseif cur then
         self:Leave()
@@ -51,11 +62,25 @@ local function enteredLine(inst)
     return "Entered " .. (inst.name or ("the " .. WORD[inst.type]))
 end
 
+-- The chats for this instance (saved when you entered; older saves had only the instance type).
+local function groupOf(inst)
+    return inst.group or (inst.type == "raid" and "raid" or "party")
+end
+local function chatsOf(inst)
+    return CHATS[groupOf(inst)]
+end
+
+-- "a dungeon", "an arena"
+local function aWord(inst)
+    local w = WORD[inst.type] or "dungeon"
+    return (w:find("^[aeiou]") and "an " or "a ") .. w
+end
+
 function D:Entered()
     local inst = TG.db.instance
     local C = TG.Channels
     local missing = false
-    for _, ctype in ipairs(CHATS[inst.type]) do
+    for _, ctype in ipairs(chatsOf(inst)) do
         local key = C.KeyForType(ctype)
         local th = TG.db.threads[key]
         if th and th.kind == "CHANNEL" then
@@ -72,12 +97,12 @@ function D:Entered()
         if how == "always" then
             self:Start()
         elseif how == "ask" and TG.Toast then
-            local shown = TG.Toast:Notice(("|cffffd100In a %s|r"):format(WORD[inst.type]),
-                ("Click to follow %s chat until you leave."):format(MAIN[inst.type]),
+            local shown = TG.Toast:Notice(("|cffffd100In %s|r"):format(aWord(inst)),
+                ("Click to follow %s chat until you leave."):format(MAIN[groupOf(inst)]),
                 function() D:Start() end)
             if not shown then
-                TG:Print(("In a %s. Type /tg follow-instance to follow %s chat until you leave.")
-                    :format(WORD[inst.type], MAIN[inst.type]))
+                TG:Print(("In %s. Type /tg follow-instance to follow %s chat until you leave.")
+                    :format(aWord(inst), MAIN[groupOf(inst)]))
             end
         end
     end
@@ -88,12 +113,12 @@ end
 function D:Start()
     local inst = TG.db.instance
     if not inst then
-        TG:Print("You're not in a dungeon or raid.")
+        TG:Print("You're not in a dungeon, raid or battleground.")
         return
     end
     local C = TG.Channels
     local first
-    for _, ctype in ipairs(CHATS[inst.type]) do
+    for _, ctype in ipairs(chatsOf(inst)) do
         local key = C.KeyForType(ctype)
         if not TG.db.threads[key] then
             C:Follow(ctype)

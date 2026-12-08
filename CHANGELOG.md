@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0
+
+Dungeons, raids and battlegrounds
+- In a raid group, entering a dungeon now offers to follow Raid chat (with Instance chat) instead of Party chat.
+- Battlegrounds offer to follow Raid chat and Instance chat while you're inside, and arenas Party chat and Instance chat, like dungeons and raids. Settings > Chats calls it "Dungeons, raids and battlegrounds".
+
+Lobby
+- The Reply menu on LFM and Business cards ends with "Edit these replies in Settings...", which opens Settings > Lobby at the right part.
+
+Development
+- New `tests` folder: automated checks (106 tests) that load the addon in a stand-in for the WoW client. Run with `python3 tests/run_tests.py` (needs lupa). Not part of the release zip.
+
 ## 1.2.1
 
 Guild and Officer history

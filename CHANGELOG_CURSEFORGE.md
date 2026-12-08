@@ -1,5 +1,12 @@
 # Telegnome
 
+## 1.3.0
+
+**New**
+- In a raid group, entering a dungeon offers to follow Raid chat instead of Party chat.
+- Battlegrounds and arenas offer to follow their chat while you're inside, like dungeons and raids.
+- The Reply menu in the Lobby shows where to edit your quick replies.
+
 ## 1.2.1
 
 **Fixed**

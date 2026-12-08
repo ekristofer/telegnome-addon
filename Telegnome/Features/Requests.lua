@@ -675,6 +675,12 @@ function R:OpenReplyMenu(key, anchor)
             root:CreateDivider()
             root:CreateButton("Decline: " .. TG.Social.Expand(decline, key), function() R:Decline(key) end)
         end
+        -- where to change them: Settings > Lobby (the Business part for Business cards)
+        local th = TG.db.threads[key]
+        root:CreateDivider()
+        root:CreateButton("|cff888888Edit these replies in Settings...|r", function()
+            if TG.Settings then TG.Settings:Open("requests", th and th.biz and "business" or nil) end
+        end)
     end)
 end
 
