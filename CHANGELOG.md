@@ -8,9 +8,15 @@ Dungeons, raids and battlegrounds
 
 Lobby
 - The Reply menu on LFM and Business cards ends with "Edit these replies in Settings...", which opens Settings > Lobby at the right part.
+- Cards you've written to say "Replied" (grey, where "Invited" and "In group" show). When you wrote last, the card's message line shows your own line as "You: ..." in grey; when they answer, it goes back to their message. The counts at the bottom add "N replied". Quick replies count. LFM and Business.
+- Each card's message line starts with its time in grey: the clock time today, the weekday within the last week, else the date. Old cards you haven't cleared are easy to tell from new ones.
+- When LFM starts collecting (a new group finder listing, or Collect now while not listed), Telegnome asks whether to clear the old cards from before: cards with no message in the last 15 minutes. People in your group stay. Not asked for the listing you log in with, or when nothing is old.
+
+Guild and Officer history
+- Fixed the newest Guild or Officer message from while you were away sometimes showing "Unknown" until a reload. The game can hand over a saved message before it has its text; Telegnome now draws Guild and Officer chat again when the game updates a message, and 10 seconds and 1 minute after loading hidden messages.
 
 Development
-- New `tests` folder: automated checks (106 tests) that load the addon in a stand-in for the WoW client. Run with `python3 tests/run_tests.py` (needs lupa). Not part of the release zip.
+- New `tests` folder: automated checks (112 tests) that load the addon in a stand-in for the WoW client. Run with `python3 tests/run_tests.py` (needs lupa). Not part of the release zip.
 
 ## 1.2.1
 

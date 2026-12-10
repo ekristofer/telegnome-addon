@@ -96,6 +96,52 @@ function R:Collecting()
     return s.recruiting or (s.requestsTab and s.requestsCollect ~= false and self:IsHosting()) or false
 end
 
+-- Old LFM cards (1.3.0): no message for OLD_AFTER seconds and not in your group. When LFM starts collecting
+-- (a new listing or Collect now) and there are some, you're asked whether to clear them.
+R.OLD_AFTER = 15 * 60
+
+function R.LastTime(th)
+    for i = #(th.msgs or {}), 1, -1 do
+        local m = th.msgs[i]
+        if not m.sys and m.t then return m.t end
+    end
+    return R.FirstTime(th)
+end
+
+function R:OldKeys()
+    local out, now = {}, time()
+    for _, key in ipairs(self:Keys("requests")) do
+        local th = TG.db.threads[key]
+        if not th.joined and now - R.LastTime(th) >= R.OLD_AFTER then out[#out + 1] = key end
+    end
+    return out
+end
+
+function R:ClearOld()
+    local keys = self:OldKeys()
+    for _, key in ipairs(keys) do TG:ForgetContact(key) end
+    self:Refresh()
+    TG:RefreshUnread()
+    return #keys
+end
+
+function R:OfferClearOld()
+    local n = #self:OldKeys()
+    if n == 0 then return false end
+    if not StaticPopupDialogs.TELEGNOME_CLEAR_OLD then
+        StaticPopupDialogs.TELEGNOME_CLEAR_OLD = {
+            text = "LFM is collecting. Clear the %s old card(s) from before?\n\nOld means no message in the last "
+                .. "15 minutes. People in your group stay, and the conversations are closed.",
+            button1 = "Clear old",
+            button2 = "Keep",
+            OnAccept = function() R:ClearOld() end,
+            timeout = 0, whileDead = true, hideOnEscape = true,
+        }
+    end
+    StaticPopup_Show("TELEGNOME_CLEAR_OLD", n)
+    return true
+end
+
 -- Collect now / /tg recruit. Started last, so it pauses Open for business until it stops.
 function R:SetRecruiting(on)
     local s = TG.db.settings
@@ -108,6 +154,7 @@ function R:SetRecruiting(on)
     TG:RefreshUnread()
     if UI.frame then UI:UpdateTabs() end
     self:Refresh()
+    if on and not self:IsHosting() then self:OfferClearOld() end -- already listed: asked when the listing began
 end
 
 -- The Requests tab: always, unless hidden in Settings - then while listed, collecting, or with requests on it.
@@ -1064,12 +1111,33 @@ function R.DescribeColored(th)
     return text
 end
 
-local function lastIncoming(th)
+-- Have you written to them? (1.3.0: the card says "Replied" and shows your last line.)
+function R.Replied(th)
     for i = #th.msgs, 1, -1 do
         local m = th.msgs[i]
-        if not m.out and not m.sys then return m end
+        if m.out and not m.sys then return true end
     end
-    return th.msgs[#th.msgs]
+    return false
+end
+
+-- The line under the name: your own last line as "You: ..." when you wrote last, else their last message.
+-- Also returns whether it's yours and its time.
+function R.CardLine(th)
+    for i = #th.msgs, 1, -1 do
+        local m = th.msgs[i]
+        if not m.sys then
+            if m.out then return "You: " .. tostring(m.text or ""), true, m.t end
+            return m.text or "", false, m.t
+        end
+    end
+    return "", false, nil
+end
+
+-- The time in front of the card's line (1.3.0): 14:32 today, the weekday within a week, else the date.
+function R.CardTime(t)
+    local s = TG.UI.ShortTime(t)
+    if s == "" then return "" end
+    return "|cff8a8a8a" .. s .. "|r  "
 end
 
 local function createRow(parent, i)
@@ -1769,10 +1837,13 @@ function R:FillRows()
     else
         self.track:Hide()
     end
-    local waiting, invited, joined = 0, 0, 0
+    local waiting, replied, invited, joined = 0, 0, 0, 0
     for _, key in ipairs(keys) do
         local th = TG.db.threads[key]
-        if th.joined then joined = joined + 1 elseif th.invited then invited = invited + 1 else waiting = waiting + 1 end
+        if th.joined then joined = joined + 1
+        elseif th.invited then invited = invited + 1
+        elseif R.Replied(th) then replied = replied + 1
+        else waiting = waiting + 1 end
     end
     for i = 1, visible do
         local row = self.rows[i] or createRow(self.list, i)
@@ -1798,15 +1869,18 @@ function R:FillRows()
             row.class:SetTextColor(cr, cg, cb)
             row.extra:SetText(extraText(th, key))
             row.unread:SetCount(th.unread or 0)
-            local m = lastIncoming(th)
-            row.text:SetText(m and m.text or "")
+            local line, mine, at = R.CardLine(th)
+            row.text:SetText(R.CardTime(at) .. line)
+            if mine then row.text:SetTextColor(0.6, 0.6, 0.6) else row.text:SetTextColor(0.81, 0.76, 0.66) end
 
             -- waiting: Check, Reply, Invite. Invited: the word, and Invite to try again. In group: just the word.
             local open = not th.joined and not th.invited
             row.lookup:SetShown(open and not biz)
             row.reply:SetShown(open)
             row.invite:SetShown(not th.joined)
-            row.state:SetText(th.joined and "In group" or th.invited and "Invited" or "")
+            local replied = not th.joined and not th.invited and R.Replied(th)
+            row.state:SetText(th.joined and "In group" or th.invited and "Invited" or replied and "Replied" or "")
+            if replied then row.state:SetTextColor(0.6, 0.6, 0.6) else row.state:SetTextColor(0.5, 0.83, 0.58) end
             row.state:ClearAllPoints()
             local leftmost
             if th.joined then
@@ -1818,7 +1892,7 @@ function R:FillRows()
             else
                 local first = biz and row.reply or row.lookup
                 row.state:SetPoint("RIGHT", first, "LEFT", -10, 0)
-                leftmost = first
+                leftmost = replied and row.state or first
             end
             row.text:SetPoint("RIGHT", leftmost, "LEFT", -10, 0)
             row:Show()
@@ -1833,7 +1907,8 @@ function R:FillRows()
         self.rows[i]:Hide()
     end
     self:UpdateLookupButtons()
-    self.counts:SetText(("%d waiting  \194\183  %d invited  \194\183  %d in group"):format(waiting, invited, joined))
+    self.counts:SetText(("%d waiting  \194\183  %d replied  \194\183  %d invited  \194\183  %d in group")
+        :format(waiting, replied, invited, joined))
     self.counts:SetShown(#keys > 0)
     self.declineBtn:SetEnabled(#self:OpenKeys() > 0)
     self.empty:SetShown(#keys == 0)
@@ -1927,6 +2002,7 @@ function R:CheckHosting()
             TG.Toast:Notice("|cffffd100LFM is collecting|r", "Whispers from strangers go to Lobby > LFM. Click to open.",
                 function() R:OpenPanel(nil, "requests") end)
         end
+        if self.checkedOnce then self:OfferClearOld() end -- a new listing, not the one you logged in with
     end
     local changed = hosting ~= (self.wasHosting or false)
     self.wasHosting = hosting

@@ -216,3 +216,112 @@ test("Lobby panel opens and fills without errors", function()
     R:ClosePanel()
     collect(false)
 end)
+
+test("cards: Replied label and your last line", function()
+    collect(true)
+    TG.UI:Show()
+    T.Whisper("Newbie", "lf group, 40 priest")
+    T.Whisper("Answered", "any room for a rogue?")
+    Mock.Fire("CHAT_MSG_WHISPER_INFORM", "cool!", "Answered", "", "", "Answered", "", 0, 0, "", 0, 9, "Player-1-answered")
+    local thA, thN = TG.db.threads["W:answered"], TG.db.threads["W:newbie"]
+    check(R.Replied(thA) and not R.Replied(thN), "Replied()")
+    local line, mine = R.CardLine(thA)
+    eq(line, "You: cool!")
+    eq(mine, true)
+    eq(R.CardLine(thN), "lf group, 40 priest")
+    R:OpenPanel(nil, "requests")
+    Mock.W(R.list).h = 800 -- room for every card
+    R:Refresh()
+    local states = {}
+    for _, row in ipairs(R.rows or {}) do
+        if row.key then states[row.key] = { state = Mock.W(row.state).text, text = Mock.W(row.text).text } end
+    end
+    eq(states["W:answered"] and states["W:answered"].state, "Replied")
+    eq(states["W:answered"] and states["W:answered"].text, R.CardTime(time()) .. "You: cool!")
+    eq(states["W:newbie"] and states["W:newbie"].state, "")
+    check(Mock.W(R.counts).text:find("1 replied"), "counts: " .. tostring(Mock.W(R.counts).text))
+    -- they answer back: their line again, still Replied
+    T.Whisper("Answered", "nice, inv?")
+    R:Refresh()
+    for _, row in ipairs(R.rows) do
+        if row.key == "W:answered" then
+            eq(Mock.W(row.text).text, R.CardTime(time()) .. "nice, inv?")
+            eq(Mock.W(row.state).text, "Replied")
+        end
+    end
+    -- invited wins over replied
+    thA.invited = time()
+    R:Refresh()
+    for _, row in ipairs(R.rows) do
+        if row.key == "W:answered" then eq(Mock.W(row.state).text, "Invited") end
+    end
+    R:ClosePanel()
+    collect(false)
+end)
+
+test("card time: clock today, weekday this week, date before", function()
+    local now = time()
+    check(R.CardTime(now):find(date("%H:%M", now), 1, true), "today: " .. R.CardTime(now))
+    local t2 = now - 3 * 86400
+    check(R.CardTime(t2):find(date("%a", t2), 1, true), "this week")
+    local t3 = now - 20 * 86400
+    check(R.CardTime(t3):find(date("%d %b", t3), 1, true), "older")
+    eq(R.CardTime(nil), "")
+    local th = TG.db.threads["W:newbie"]
+    local _, _, at = R.CardLine(th)
+    eq(at, th.msgs[#th.msgs].t, "line time is the shown message's time")
+end)
+
+test("starting LFM asks to clear old cards; recent ones and your group stay", function()
+    -- start clean
+    for _, k in ipairs(R:Keys("requests")) do TG:ForgetContact(k) end
+    collect(true)
+    T.Whisper("Oldie", "lf group earlier")
+    T.Whisper("Oldmember", "inv pls")
+    collect(false)
+    TG.db.threads["W:oldie"].msgs[1].t = time() - 3600
+    local om = TG.db.threads["W:oldmember"]
+    om.msgs[1].t = time() - 3600
+    om.joined = true
+    collect(true)
+    T.Whisper("Fresh", "lf group now")
+    collect(false)
+    eq(#R:OldKeys(), 1, "one old card")
+    Mock.popups = {}
+    R:SetRecruiting(true)
+    local p = Mock.popups[#Mock.popups]
+    eq(p and p.which, "TELEGNOME_CLEAR_OLD")
+    eq(p and p.a, 1, "count in the question")
+    StaticPopupDialogs.TELEGNOME_CLEAR_OLD.OnAccept()
+    check(not (TG.db.threads["W:oldie"] and TG.db.threads["W:oldie"].req), "old card cleared")
+    check(TG.db.threads["W:fresh"] and TG.db.threads["W:fresh"].req, "recent card kept")
+    check(TG.db.threads["W:oldmember"] and TG.db.threads["W:oldmember"].req, "group member kept")
+    -- nothing old: no question
+    R:SetRecruiting(false)
+    Mock.popups = {}
+    R:SetRecruiting(true)
+    eq(#Mock.popups, 0, "no question without old cards")
+    R:SetRecruiting(false)
+end)
+
+test("a new group finder listing asks too, but not the listing you log in with", function()
+    collect(true)
+    T.Whisper("Stale", "hi")
+    collect(false)
+    TG.db.threads["W:stale"].msgs[1].t = time() - 3600
+    R.checkedOnce, R.wasHosting = nil, nil
+    Mock.listed = true
+    local orig = R.IsHosting
+    R.IsHosting = function() return Mock.listed end
+    Mock.popups = {}
+    R:CheckHosting() -- first check after login: already listed
+    eq(#Mock.popups, 0, "not at login")
+    Mock.listed = false
+    R:CheckHosting()
+    Mock.listed = true
+    R:CheckHosting() -- a new listing
+    eq(Mock.popups[#Mock.popups] and Mock.popups[#Mock.popups].which, "TELEGNOME_CLEAR_OLD")
+    Mock.listed = false
+    R:CheckHosting()
+    R.IsHosting = orig
+end)

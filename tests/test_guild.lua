@@ -254,3 +254,40 @@ test("no C_Club: commands print instead of failing", function()
     SlashCmdList.TELEGNOME("guildlog")
     check(T.TakePrints():find("isn't available"), "prints")
 end)
+
+test("hidden messages loaded: Guild chat drawn again after 10 s and 1 min", function()
+    setClub({
+        { messageId = mid(time() - 120, 1), content = "|Kw40|k", author = { name = "Danzul Aquila", classID = 1 } },
+    })
+    local th = fresh()
+    TG.UI:Show()
+    TG.UI:Select("C:GUILD")
+    local draws = 0
+    local orig = TG.UI.Select
+    TG.UI.Select = function(self, key) if key == "C:GUILD" then draws = draws + 1 end return orig(self, key) end
+    L:Import("GUILD", true)
+    eq(draws, 0, "not yet")
+    Mock.Flush(11)
+    eq(draws, 1, "after 10 s")
+    Mock.Flush(60)
+    eq(draws, 2, "after 1 min")
+    -- the game updating a message draws it again too
+    L:OnMessageUpdated(42, 3)
+    Mock.Flush(2)
+    eq(draws, 3, "after an update")
+    TG.UI.Select = orig
+end)
+
+test("no hidden messages: no extra drawing", function()
+    setClub(sample())
+    local th = fresh()
+    TG.UI:Select("C:GUILD")
+    local draws = 0
+    local orig = TG.UI.Select
+    TG.UI.Select = function(self, key) draws = draws + 1 return orig(self, key) end
+    L:Import("GUILD", true)
+    L:OnMessageUpdated(42, 3)
+    Mock.Flush(70)
+    eq(draws, 0)
+    TG.UI.Select = orig
+end)

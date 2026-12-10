@@ -504,7 +504,53 @@ function L:RetryLater(kind)
     end)
 end
 
+-- Hidden saved messages are drawn by the game from their code. The newest ones can get their code before
+-- the game has their text, and then show "Unknown" until drawn again (1.3.0). So Guild or Officer chat is
+-- drawn again when the game updates a message, and 10 seconds and 1 minute after loading hidden messages.
+local function hasHidden(th)
+    for i = #th.msgs, 1, -1 do
+        local m = th.msgs[i]
+        if m.saved and hidden(m.text) then return true end
+    end
+    return false
+end
+L.HasHidden = hasHidden
+
+function L:Redraw(kind)
+    local key = self.KINDS[kind].key
+    local UI = TG.UI
+    if not (TG.db.threads[key] and UI.frame and UI.frame:IsShown()) then return end
+    if UI.selected == key and not UI:OverlayShown() then UI:Select(key) end
+    UI:RefreshList()
+end
+
+L.REDRAW = { 10, 60 }
+function L:ScheduleRedraw(kind)
+    self.redrawToken = self.redrawToken or {}
+    local token = (self.redrawToken[kind] or 0) + 1
+    self.redrawToken[kind] = token
+    for _, delay in ipairs(self.REDRAW) do
+        C_Timer.After(delay, function()
+            if self.redrawToken[kind] == token then self:Redraw(kind) end
+        end)
+    end
+end
+
 function L:OnMessageUpdated(clubId, streamId)
+    for _, kind in ipairs(self.ORDER) do
+        local th = TG.db.threads[self.KINDS[kind].key]
+        if th and hasHidden(th) and not (self.redrawQueued or {})[kind] then
+            local c, st = self:Find(kind)
+            if c == clubId and st == streamId then
+                self.redrawQueued = self.redrawQueued or {}
+                self.redrawQueued[kind] = true
+                C_Timer.After(1, function()
+                    self.redrawQueued[kind] = nil
+                    self:Redraw(kind)
+                end)
+            end
+        end
+    end
     for _, kind in ipairs(self.ORDER) do
         if (self.pending or {})[kind] and self.pending[kind] > 0 and TG.db.threads[self.KINDS[kind].key] then
             local c, st = self:Find(kind)
@@ -612,6 +658,9 @@ function L:Import(kind, quiet)
     if #added > 0 then
         TG.UI:OnThreadUpdated(k.key, false)
         TG:RefreshUnread()
+        for _, m in ipairs(added) do
+            if hidden(m.text) then self:ScheduleRedraw(kind) break end
+        end
     end
     if TG.Channels.RefreshPanel then TG.Channels:RefreshPanel() end
     return added

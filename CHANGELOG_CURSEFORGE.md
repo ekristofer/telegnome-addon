@@ -6,6 +6,12 @@
 - In a raid group, entering a dungeon offers to follow Raid chat instead of Party chat.
 - Battlegrounds and arenas offer to follow their chat while you're inside, like dungeons and raids.
 - The Reply menu in the Lobby shows where to edit your quick replies.
+- Lobby cards show who you've already replied to, and your last message when you wrote last.
+- Lobby cards show when the last message came in, so old ones are easy to spot.
+- When you start a new LFM group, Telegnome offers to clear the old cards from last time.
+
+**Fixed**
+- The newest Guild or Officer message from while you were away sometimes showed "Unknown" until you reloaded.
 
 ## 1.2.1
 
