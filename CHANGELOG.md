@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.3.1
+## 1.3.2
+
+(1.3.1 was tagged but never released; everything is in this version.)
 
 Conversations
 - Fixed whisper conversations splitting in two after logging in again, and the newer half being lost at the login after that. Each login renamed saved conversations to a key that new whispers didn't use. Doubles that are still in your saved data are joined at the first login: messages, pin, unread count and notes. Messages that were already lost can't be brought back.

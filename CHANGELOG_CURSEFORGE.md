@@ -1,6 +1,6 @@
 # Telegnome
 
-## 1.3.1
+## 1.3.2
 
 **New**
 - Unsent text stays with its conversation, and the list shows which chats have a draft.
