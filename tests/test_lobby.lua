@@ -325,3 +325,64 @@ test("a new group finder listing asks too, but not the listing you log in with",
     R:CheckHosting()
     R.IsHosting = orig
 end)
+
+test("opening the Lobby doesn't mark the first card as read", function()
+    for _, k in ipairs(R:AllKeys()) do TG:ForgetContact(k) end
+    TG.UI:Show()
+    TG.UI:SetTab("queue")
+    collect(true)
+    T.Whisper("Firstcard", "lf group") -- arrives while the empty Lobby is open
+    eq(TG.db.threads["W:firstcard"].unread, 1, "unread while on the overview")
+    TG.UI:SetTab("all")
+    TG.UI:SetTab("queue")
+    eq(TG.db.threads["W:firstcard"].unread, 1, "still unread after switching tabs")
+    T.Whisper("Secondcard", "me too")
+    R:Dismiss("W:firstcard")
+    eq(TG.db.threads["W:secondcard"].unread, 1, "dismissing one leaves the next unread")
+    TG.UI:Open("W:secondcard")
+    eq(TG.db.threads["W:secondcard"].unread, 0, "read when you open it")
+    TG.UI:SetTab("all")
+    collect(false)
+end)
+
+test("auto-invited: no second pop-up asking to invite", function()
+    Mock.friends = { { name = "Keyfriend", connected = true, guid = "Player-1-keyfriend" } }
+    TG.UI.frame:Hide()
+    TG.db.settings.autoInviteWord = "inv"
+    R:StartAuto()
+    Mock.invited, T.notices = {}, {}
+    T.Whisper("Keyfriend", "inv")
+    eq(#Mock.invited, 1, "invited")
+    eq(#T.notices, 0, "no \"wants an invite\"")
+    R:StopAuto()
+    TG.db.settings.autoInviteWord = ""
+    Mock.friends = {}
+end)
+
+test("the auto-reply isn't \"Replied\"", function()
+    collect(true)
+    T.Whisper("Dndguy", "room?")
+    Mock.Fire("CHAT_MSG_WHISPER_INFORM", TG.AUTO_PREFIX .. "busy", "Dndguy", "", "", "Dndguy", "", 0, 0, "", 0, 9, "")
+    local th = TG.db.threads["W:dndguy"]
+    check(not R.Replied(th), "not replied")
+    eq((R.CardLine(th)), "room?")
+    collect(false)
+end)
+
+test("a new listing asks about old cards also when Business was open", function()
+    collect(true)
+    T.Whisper("Oldbiz", "hi")
+    collect(false)
+    TG.db.threads["W:oldbiz"].msgs[1].t = time() - 3600
+    TG.Business:Start(30)
+    R.checkedOnce, R.wasHosting = true, false
+    local orig = R.IsHosting
+    R.IsHosting = function() return Mock.listed end
+    Mock.listed, Mock.popups = true, {}
+    R:CheckHosting()
+    eq(Mock.popups[#Mock.popups] and Mock.popups[#Mock.popups].which, "TELEGNOME_CLEAR_OLD")
+    Mock.listed = false
+    R:CheckHosting()
+    R.IsHosting = orig
+    TG.Business:Stop()
+end)

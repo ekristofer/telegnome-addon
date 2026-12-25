@@ -1118,8 +1118,7 @@ function O:Close()
         TG.Requests:OpenPanel(true, back)
         return
     end
-    -- Messages that arrived while settings covered the conversation are now seen.
-    if UI.frame:IsShown() and UI.selected then UI:Select(UI.selected) end
+    UI:AfterPanel()
 end
 
 function O:Toggle()

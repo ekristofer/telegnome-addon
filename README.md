@@ -21,7 +21,7 @@ Telegnome moves your private messages out of the busy main chat and into a messe
 - **Guild and Officer chat you missed**: what was said while you were offline is loaded on login, with a pop-up saying how many messages you missed. Following Guild or Officer brings in the last 7 days.
 - **Notifier**: a small on-screen cog shows how many messages you've missed. It grows to show new messages, then shrinks back.
 - **Minimap button** with an unread badge.
-- **Right-click a name** for the game's normal player menu (invite, add friend, ignore...).
+- **Right-click a name** to invite, add friend, ignore or copy the name.
 - **New chat** player search with filters: people you talked to recently, your group, friends, people you grouped with and your guild.
 - **Do not disturb** with an optional auto-reply message.
 - **Only in Telegnome**: optionally keep whispers, Battle.net whispers and followed channels out of the main chat (group chats always are).
@@ -77,6 +77,8 @@ Open Telegnome with the minimap button, the addons button by the minimap, or `/t
 
 **Enter key:** while the Telegnome window is open on a conversation, Enter puts the cursor in Telegnome's message box. Press Enter again on the empty box to get the game's own chat. (Can be switched off in Settings > Chats.)
 
+**Unsent text** stays with the conversation you typed it in, until you log out or reload. The list shows "Draft: ..." for it.
+
 **Minimap button:** left-click opens, right-click starts a new message, Shift-click opens settings, Ctrl-click toggles Do not disturb, drag to move.
 
 **Notifier:** click to open the conversation, right-click to mark all as read, Shift-drag to move. In Settings you can choose who triggers it (everyone, friends & guild, friends only), whether it grows left or right, or turn it off.
@@ -124,6 +126,7 @@ List yourself or your group in the group finder (alone, or as the leader) and LF
 - Click the star in a request's conversation to keep that person - they move to Pinned in Chats.
 - **Decline all** sends your decline message to everyone still on the list and takes them off it. People you invited or who are in your group stay.
 - **Clear all** removes the remaining requests.
+- With a class filter on, both only touch that class.
 - **Auto-invite**: write a keyword, pick how long (5 minutes by default, up to an hour) and press **Start**. Anyone who whispers just that word ("123", "123!") is invited straight away, once each. It stops by itself when the time is up or your group is full (a party counts as full at 5 - convert to a raid for more), skips people you declined, and a /reload stops it. You need to be able to invite: not in a group, or its leader or an assistant.
 
 #### Business

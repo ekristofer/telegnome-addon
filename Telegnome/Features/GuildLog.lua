@@ -79,6 +79,18 @@ local function hidden(text)
 end
 L.Hidden = hidden
 
+-- Oldest first. Messages from the same second keep their order (table.sort alone would shuffle them).
+local function sortByTime(msgs)
+    local pos = {}
+    for i, m in ipairs(msgs) do pos[m] = i end
+    table.sort(msgs, function(x, y)
+        local tx, ty = x.t or 0, y.t or 0
+        if tx ~= ty then return tx < ty end
+        return pos[x] < pos[y]
+    end)
+end
+L.SortByTime = sortByTime
+
 -- The same message? Same club id: yes. Two saved messages with different ids: no (someone wrote the same
 -- thing twice). A hidden saved message and a live one not matched yet (no id): same sender, a few seconds
 -- apart. Otherwise (a live copy, whose id may be missing): same sender and text, close in time.
@@ -204,7 +216,7 @@ function L:IsCopy(key, text, from, cid)
         if x.saved and not x.sys and isDup(x, live) then
             if hidden(x.text) then
                 merge(x, live) -- the saved copy gets the readable text
-                TG.UI:OnThreadUpdated(key, false)
+                TG.UI:Reload(key)
             end
             return true
         end
@@ -220,6 +232,8 @@ function L:DropHidden(th)
         if m.saved and not m.sys and hidden(m.text) then
             removed = removed + 1
             if m.cid and th.clubSeen then th.clubSeen[m.cid] = nil end
+            -- the next load has to reach back to here, also past messages that are still in the chat
+            if m.t then th.clubFrom = math.min(th.clubFrom or m.t, m.t) end
         else
             keep[#keep + 1] = m
         end
@@ -238,7 +252,7 @@ function L:FixTimes(th)
         for _, m in ipairs(th.msgs) do
             if m.saved and not m.lt then m.t = (m.t or 0) + off end
         end
-        table.sort(th.msgs, function(x, y) return (x.t or 0) < (y.t or 0) end)
+        sortByTime(th.msgs)
     end
     return self:Dedupe(th)
 end
@@ -320,6 +334,8 @@ function L:Load(kind, verbose, done, replace)
         end
     end
     local floor = time() - self.MAX_DAYS * 86400
+    -- hidden messages taken out at login are further back than the newest one you have
+    if th and th.clubFrom then have = math.min(have, th.clubFrom) end
     local stopAt = math.max(have - 60, floor)
     local job = { clubId = clubId, streamId = streamId, pages = 0, last = -1, done = done, started = GetTime() }
     self.loading[kind] = job
@@ -331,6 +347,12 @@ function L:Load(kind, verbose, done, replace)
         if not okM then msgs = {} end
         local line = ("%d message(s) after %d page(s) (%s), %s"):format(#msgs, job.pages, why, date("%H:%M:%S"))
         if verbose then say("Guild log: %s", line) end
+        -- back to where the hidden ones were taken out, or as far as it goes: done with that. When the server
+        -- didn't answer in time, the next login tries again.
+        if th and th.clubFrom and (th.clubFrom < floor or (#msgs > 0 and (stamp(msgs[1]) <= th.clubFrom + 60
+            or why == "page limit" or (why == "no older messages" and not job.timedOut)))) then
+            th.clubFrom = nil
+        end
         if job.done then
             local ok, e = pcall(job.done, msgs)
             if not ok then line = line .. "; import failed: " .. tostring(e) end
@@ -364,7 +386,10 @@ function L:Load(kind, verbose, done, replace)
         else
             -- the answer comes as an event; if it never does, carry on after 5 seconds
             C_Timer.After(5, function()
-                if self.loading[kind] == job and job.waiting == page then job.waiting = nil step() end
+                if self.loading[kind] == job and job.waiting == page then
+                    job.waiting, job.timedOut = nil, true
+                    step()
+                end
             end)
         end
     end
@@ -376,7 +401,7 @@ end
 function L:OnHistory(clubId, streamId)
     for _, job in pairs(self.loading) do
         if job.clubId == clubId and job.streamId == streamId and job.waiting then
-            job.waiting = nil
+            job.waiting, job.timedOut = nil, nil
             C_Timer.After(0.2, job.step)
         end
     end
@@ -411,14 +436,17 @@ function L:AutoLoad()
         local th = TG.db.threads[self.KINDS[kind].key]
         if th then
             local flag = "deduped120"
-            local last = lastTime(th) -- before dropping: what comes back isn't "missed"
+            -- before dropping: what comes back isn't "missed". Kept in the chat, because this can run twice
+            -- in one login (guild not loaded yet), and the second time the dropped ones no longer count.
+            th.clubLast = math.max(th.clubLast or 0, lastTime(th))
+            local last = th.clubLast
             local removed = self:DropHidden(th) -- every login and reload: old codes no longer work
             if not th[flag] then -- copies left by the test builds, and copied "Unknown" messages
                 th[flag] = true
                 removed = removed + self:Dedupe(th)
             end
             removed = removed + self:FixTimes(th) -- once: saved times to this computer's clock, then copies
-            if removed > 0 then TG.UI:OnThreadUpdated(self.KINDS[kind].key, false) end
+            if removed > 0 then TG.UI:Reload(self.KINDS[kind].key) end
             todo[#todo + 1] = { kind = kind, last = last }
         end
     end
@@ -460,7 +488,7 @@ function L:Missed(kind, added, last)
     end
     if n == 0 or not th then return 0 end
     if not TG.UI:IsViewing(key) then th.unread = (th.unread or 0) + n end
-    TG.UI:OnThreadUpdated(key, false)
+    TG.UI:RefreshList()
     TG:RefreshUnread()
     return n
 end
@@ -482,10 +510,7 @@ function L:Announce(missed)
     local open = self.KINDS[g > 0 and "GUILD" or "OFFICER"].key
     local title = (g > 0 and o > 0) and "Guild and Officer chat" or (g > 0 and "Guild chat" or "Officer chat")
     local shown = TG.Toast and TG.Toast:Notice("|cffffd100" .. title .. "|r",
-        what .. " while you were away. Click to read.", function()
-            TG.UI:Show()
-            TG.UI:Select(open)
-        end)
+        what .. " while you were away. Click to read.", function() TG.UI:Open(open) end)
     if not shown then say("%s while you were away.", what:gsub("^%l", string.upper)) end
 end
 
@@ -518,10 +543,7 @@ L.HasHidden = hasHidden
 
 function L:Redraw(kind)
     local key = self.KINDS[kind].key
-    local UI = TG.UI
-    if not (TG.db.threads[key] and UI.frame and UI.frame:IsShown()) then return end
-    if UI.selected == key and not UI:OverlayShown() then UI:Select(key) end
-    UI:RefreshList()
+    if TG.db.threads[key] then TG.UI:Reload(key) end
 end
 
 L.REDRAW = { 10, 60 }
@@ -591,6 +613,7 @@ function L:Import(kind, quiet)
     local k = self.KINDS[kind]
     local clubId, streamId, err = self:Find(kind)
     if err then if not quiet then say("Guild log: %s", err) end return {} end
+    if TG.Demo and TG.Demo.on then return {} end -- never into the sample conversations
     local msgs = self:Messages(clubId, streamId)
     if #msgs == 0 then if not quiet then say("Guild log: nothing downloaded yet.") end return {} end
 
@@ -642,7 +665,7 @@ function L:Import(kind, quiet)
             end
         end
     end
-    table.sort(th.msgs, function(x, y) return (x.t or 0) < (y.t or 0) end)
+    sortByTime(th.msgs)
     local max = TG.db.settings.maxPerThread or 200
     while #th.msgs > max do table.remove(th.msgs, 1) end
 
@@ -656,7 +679,7 @@ function L:Import(kind, quiet)
     self.pending[kind] = pending
     if pending > 0 then self:RetryLater(kind) end
     if #added > 0 then
-        TG.UI:OnThreadUpdated(k.key, false)
+        TG.UI:Reload(k.key) -- they go in between the others, so the whole chat is drawn again
         TG:RefreshUnread()
         for _, m in ipairs(added) do
             if hidden(m.text) then self:ScheduleRedraw(kind) break end

@@ -213,7 +213,8 @@ function M:GetTexCoord() return 0, 1, 0, 1 end
 function M:GetNumLines() return 1 end
 function M:GetLineHeight() return 12 end
 function M:GetNumLetters() return #(self._m.text or "") end
-function M:GetVerticalScroll() return 0 end
+function M:GetVerticalScroll() return self._m.scroll or 0 end
+function M:SetVerticalScroll(v) self._m.scroll = v end
 function M:GetVerticalScrollRange() return 0 end
 function M:GetID() return self._m.id or 0 end
 function M:SetID(v) self._m.id = v end

@@ -1,5 +1,30 @@
 # Telegnome
 
+## 1.3.1
+
+**New**
+- Unsent text stays with its conversation, and the list shows which chats have a draft.
+- Pop-ups take turns, so one you can click isn't wiped out by the next.
+- Communities can be followed and show their name.
+- Decline all and Clear all only touch the class you're filtering on.
+
+**Fixed**
+- Whisper conversations could split in two after logging in again, and newer messages could disappear. Split conversations are joined again when you log in.
+- "Telegnome has been blocked from an action" could show after using the right-click menu on a player. Telegnome now has its own menu there, with invite, add friend, ignore and copy name.
+- The first Lobby card was marked as read when you opened the Lobby.
+- The auto-reply in Do not disturb marked whispers as read.
+- People you grouped with in the last week are listed under Friends again.
+- You can start a chat with a name that has two parts.
+- The newest Guild or Officer message sometimes showed twice until you reopened the chat.
+- Friends invited by your auto-invite word no longer also trigger an invite pop-up.
+- Text typed to one person could end up in the next chat you opened.
+- Messages were marked as read while another page covered the conversation.
+- Names with letters like å, ä and ö could get two conversations.
+- "More channels" couldn't be unfolded.
+- Dying in a dungeon stopped following its chat.
+- Older Guild and Officer messages from while you were away could be missing after logging in.
+- "X is away" showed after every message you sent.
+
 ## 1.3.0
 
 **New**

@@ -25,6 +25,7 @@ Every test file runs in its own fresh Lua state, and the runner exits with 1 if 
 | `testlib.lua` | `test`, `check`, `eq`, and shortcuts such as `T.Whisper`, `T.Chat`, `T.Texts`, `T.CaptureNotices` |
 | `run_tests.py` | Loads everything and runs the `test_*.lua` files |
 | `test_core.lua` | Whispers, Battle.net, unread counts, pop-up filter, do not disturb and auto-reply, history limit, archive, raid icons |
+| `test_login.lua` | Across logins (`T.Relog()`): conversations stay in one piece, doubles from before 1.3.1 are joined |
 | `test_guild.lua` | Guild and Officer history: loading, paging, copies, hidden codes, clock offset, officer rank |
 | `test_lobby.lua` | LFM and Business cards, order, level words, /who zone, "inv" pop-up, auto-invite, quick replies and the reply menu, saved ads, posting |
 | `test_notifier.lua` | The pop-up: class colours, LFM/Business labels, raid icons, filters, counting |
@@ -32,6 +33,7 @@ Every test file runs in its own fresh Lua state, and the runner exits with 1 if 
 | `test_groups.lua` | Group chat codes, joining, sending, codes picked up from chat |
 | `test_instances.lua` | Dungeons, raids, battlegrounds and arenas, combat summary |
 | `test_ui.lua` | Main window, text and window size, sections, pin and archive, search, notes, player search, new chat, help, every Settings page, themes, demo mode, slash commands |
+| `test_review.lua` | Drafts, what counts as read, folding, questions in the Lobby, pop-ups taking turns, names beyond a-z, communities, dungeons as a ghost, scrolling |
 | `test_smoke.lua` | The addon loads and logs in |
 
 ## Writing a test

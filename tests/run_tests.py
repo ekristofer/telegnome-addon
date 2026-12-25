@@ -43,10 +43,15 @@ def new_state():
     lua = lupa.LuaRuntime(unpack_returned_tuples=True)
     load = lua.eval("function(src, name) local f, e = load(src, '@' .. name) if not f then error(e, 0) end return f end")
     load(read(os.path.join(HERE, "wow_mock.lua")), "wow_mock.lua")()
-    ns = lua.table()
-    for rel in toc_files():
-        load(read(os.path.join(ADDON, rel)), rel)("Telegnome", ns)
-    lua.globals().ns = ns
+
+    def load_addon():  # also called by T.Relog, for a fresh login with the same saved data
+        ns = lua.table()
+        for rel in toc_files():
+            load(read(os.path.join(ADDON, rel)), rel)("Telegnome", ns)
+        lua.globals().ns = ns
+
+    load_addon()
+    lua.globals().LoadAddon = load_addon
     load(read(os.path.join(HERE, "testlib.lua")), "testlib.lua")()
     lua.execute("T.Boot()")
     return lua, load

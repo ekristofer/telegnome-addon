@@ -4,7 +4,7 @@ local _, ns = ...
 local TG = ns.TG
 local S = TG.Style
 local num = S.Num
-local UI = { rows = {}, offset = 0, tab = "all", selectedByTab = {} }
+local UI = { rows = {}, offset = 0, tab = "all", selectedByTab = {}, drafts = {} }
 TG.UI = UI
 
 local LIST_W = 216
@@ -593,6 +593,7 @@ function UI:Create()
         local text = s:GetText()
         if UI.selected and text and text:match("%S") then
             if TG:Send(UI.selected, text) then
+                UI.drafts[UI.selected] = nil
                 s:SetText("")
                 -- like the game's chat: the box lets go after sending, unless you'd rather keep typing
                 if TG.db.settings.keepTyping == false then s:ClearFocus() end
@@ -621,7 +622,14 @@ function UI:Create()
     self.sendHint = sendHint
     placeholder:SetPoint("RIGHT", sendHint, "LEFT", -8, 0)
     placeholder:SetWordWrap(false)
-    input:HookScript("OnTextChanged", function() UI:UpdatePlaceholder() end)
+    input:HookScript("OnTextChanged", function(s)
+        -- what you've typed belongs to the conversation you typed it in (see UI:SwapDraft)
+        if UI.selected and not UI.swapping then
+            local text = s:GetText() or ""
+            UI.drafts[UI.selected] = text:match("%S") and text or nil
+        end
+        UI:UpdatePlaceholder()
+    end)
 
     -- While the window is open on a conversation, Enter (the "open chat" key) puts the
     -- cursor in Telegnome's message box instead of the game's chat box.
@@ -704,6 +712,13 @@ function UI:UpdateCovered()
     if TG.Search:IsShown() and (whole or otherPanel or picker) then TG.Search:Close() end
     local convCovered = whole or otherPanel or TG.Search:IsShown() or false
     local state = (settings and 1 or 0) + (whole and 2 or 0) + (convCovered and 4 or 0) + (picker and 8 or 0)
+    -- the open conversation is on screen: what's new in it is read
+    local open = self.selected and TG.db.threads[self.selected]
+    if open and (open.unread or 0) > 0 and not self:Covered() then
+        open.unread = 0
+        TG:RefreshUnread()
+        self:RefreshList()
+    end
     if state == self.coveredState then return end
     self.coveredState = state
     self.left:SetShown(not whole)
@@ -753,49 +768,19 @@ end
 -- Right-click player menu
 ---------------------------------------------------------------------------
 
--- Uses the game's own player/friend menu (invite, add friend, ignore, report...),
--- like right-clicking a name in chat. Falls back to a small menu of our own.
+-- Telegnome's own menu. (Until 1.3.0 this opened the game's player menu. A game menu opened by an addon counts
+-- as addon code, so entries like Copy Character Name were blocked: "Telegnome has been blocked from an action
+-- only available to the Blizzard UI".)
 function UI:OpenContactMenu(key, anchor)
     local rec = TG.db.threads[key] or TG.db.contacts[key]
     if not rec then return end
-    -- Lets the game's player menu pick up Telegnome's entries (people only).
-    self.menuKey, self.menuAt = (rec.kind == "WHISPER" or rec.kind == "BN") and key or nil, GetTime()
-
     if rec.kind == "GROUP" then
         TG.Groups:OpenMenu(key, anchor)
-        return
     elseif rec.kind == "CHANNEL" then
         TG.Channels:OpenMenu(key, anchor)
-        return
-    elseif rec.kind == "BN" then
-        local id, acct = TG:LookupBN(key)
-        if id and acct and FriendsFrame_ShowBNDropdown then
-            local online = acct.gameAccountInfo and acct.gameAccountInfo.isOnline or false
-            local name = acct.accountName
-            if type(name) ~= "string" or TG.isSecret(name) then name = acct.battleTag end
-            -- The game's menu sometimes opens nothing (seen for offline friends): then ours is used.
-            if pcall(FriendsFrame_ShowBNDropdown, name, online, nil, "BN_WHISPER", nil, nil, id)
-                and UI.MenuOpened(not online) then
-                return
-            end
-        end
-    elseif FriendsFrame_ShowDropdown then
-        if pcall(FriendsFrame_ShowDropdown, TG.WhisperTarget(rec.name), true, nil, "WHISPER", nil, nil, nil,
-            nil, nil, nil, nil, rec.guid) and UI.MenuOpened(false) then
-            return
-        end
+    else
+        self:OpenPersonMenu(key, rec, anchor)
     end
-    self:OpenFallbackMenu(key, rec, anchor)
-end
-
--- Whether the game's menu really opened. When the game can't tell us, `guess` is the answer.
-function UI.MenuOpened(guessNot)
-    local mgr = Menu and Menu.GetManager and Menu.GetManager()
-    if mgr and mgr.GetOpenMenu then
-        local ok, open = pcall(mgr.GetOpenMenu, mgr)
-        if ok then return open ~= nil end
-    end
-    return not guessNot
 end
 
 -- "Move up" / "Move down" for a pinned conversation.
@@ -841,37 +826,58 @@ function UI.AddMenuEntries(root, key)
     root:CreateButton("Forget contact", function() TG:ForgetContact(key) end)
 end
 
-function UI:OpenFallbackMenu(key, rec, anchor)
-    if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
-    local name = TG:ThreadDisplay(key)
-    MenuUtil.CreateContextMenu(anchor, function(_, root)
-        root:CreateTitle(name)
-        if rec.kind == "WHISPER" then
-            root:CreateButton("Invite to group", function()
-                local invite = (C_PartyInfo and C_PartyInfo.InviteUnit) or InviteUnit
-                if invite then invite(TG.WhisperTarget(rec.name)) end
-            end)
-            root:CreateButton("Add friend", function()
-                if C_FriendList then C_FriendList.AddFriend(TG.WhisperTarget(rec.name)) end
-            end)
-        end
-        UI.AddMenuEntries(root, key)
-    end)
+-- A box with the name selected, to copy with Ctrl+C (addons can't put text on the clipboard themselves).
+function UI:ShowCopyName(name)
+    if not StaticPopupDialogs.TELEGNOME_COPY_NAME then
+        StaticPopupDialogs.TELEGNOME_COPY_NAME = {
+            text = "Press Ctrl+C to copy the name.",
+            button1 = OKAY or "OK",
+            hasEditBox = true,
+            OnShow = function(self, data)
+                local box = TG.PopupBox(self)
+                if box then
+                    box:SetText(data or self.data or "")
+                    box:HighlightText()
+                    box:SetFocus()
+                end
+            end,
+            EditBoxOnEnterPressed = function(box) box:GetParent():Hide() end,
+            EditBoxOnEscapePressed = function(box) box:GetParent():Hide() end,
+            timeout = 0, whileDead = true, hideOnEscape = true,
+        }
+    end
+    StaticPopup_Show("TELEGNOME_COPY_NAME", nil, nil, name)
 end
 
--- When the game's own player menu is opened from Telegnome, add our entries to the end of it.
-if Menu and Menu.ModifyMenu then
-    local function extend(_, root)
-        local key = UI.menuKey
-        if not key or GetTime() - (UI.menuAt or 0) > 1 then return end
-        if not (TG.db and (TG.db.threads[key] or TG.db.contacts[key])) then return end
+function UI:OpenPersonMenu(key, rec, anchor)
+    if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
+    local name = TG:ThreadDisplay(key)
+    local target, gameAccountID = TG.Requests.InviteTarget(key, rec) -- nil: a Battle.net friend not in this game
+    local pretend = rec.fake or (TG.Demo and TG.Demo.on)             -- test and sample people: nothing is sent
+    MenuUtil.CreateContextMenu(anchor, function(_, root)
+        root:CreateTitle(name)
+        if target then
+            root:CreateButton(rec.kind == "BN" and ("Invite " .. target) or "Invite to group", function()
+                if not pretend then TG.Requests.SendInvite(target, gameAccountID) end
+                local th = TG.db.threads[key]
+                if th then th.invited = time() end
+                TG.Requests:Refresh()
+            end)
+        end
+        if rec.kind == "WHISPER" then
+            if C_FriendList and C_FriendList.AddFriend and not TG:IsCharacterFriend(rec) then
+                root:CreateButton("Add friend", function() if not pretend then C_FriendList.AddFriend(target) end end)
+            end
+            if C_FriendList and C_FriendList.AddIgnore then
+                root:CreateButton("Ignore", function() if not pretend then C_FriendList.AddIgnore(target) end end)
+            end
+            root:CreateButton("Copy name", function() UI:ShowCopyName(target) end)
+        elseif rec.battleTag then
+            root:CreateButton("Copy BattleTag", function() UI:ShowCopyName(rec.battleTag) end)
+        end
         root:CreateDivider()
-        root:CreateTitle("Telegnome")
         UI.AddMenuEntries(root, key)
-    end
-    for _, tag in ipairs({ "MENU_UNIT_FRIEND", "MENU_UNIT_FRIEND_OFFLINE", "MENU_UNIT_BN_FRIEND", "MENU_UNIT_BN_FRIEND_OFFLINE" }) do
-        pcall(Menu.ModifyMenu, tag, extend)
-    end
+    end)
 end
 
 ---------------------------------------------------------------------------
@@ -882,7 +888,7 @@ end
 function UI.PreviewOf(th)
     local m = th.msgs and th.msgs[#th.msgs]
     if not m or type(m.text) ~= "string" then return "" end
-    local text = (m.text:gsub("[\r\n]+", " "))
+    local text = TG.ExpandIcons((m.text:gsub("[\r\n]+", " ")))
     if m.sys then return text end
     if m.out then return "You: " .. text end
     if (th.kind == "GROUP" or th.kind == "CHANNEL") and m.from then return m.from .. ": " .. text end
@@ -1132,7 +1138,8 @@ function UI:GetRow(i)
             return
         end
         if s.header then
-            TG.db.collapsed[s.header] = not TG.db.collapsed[s.header] or nil
+            if UI.focusSection then return end -- shown alone: it stays open
+            TG.db.collapsed[s.header] = not s.folded
             UI:RefreshList()
             return
         end
@@ -1198,6 +1205,7 @@ local function showHeader(row, e)
     row.caption:SetPoint("LEFT", NAME_X - 2 + indent, 0)
     row.caption:SetAlpha(e.sub and 0.8 or 1)
     row.rule:SetAlpha(e.sub and 0.5 or 1)
+    row.folded = e.collapsed and true or false
     row.chevDown:SetShown(not e.collapsed)
     row.chevRight:SetShown(e.collapsed)
     row.caption:Show()
@@ -1249,7 +1257,8 @@ local function showChat(row, key, selected, width, short)
     local counted = TG.Channels.Counts(th)
     row.pill:SetCount((selected or not counted) and 0 or unread)
     row.quiet:SetShown(not selected and not counted and unread > 0)
-    row.preview:SetText(UI.PreviewOf(th))
+    local draft = not selected and UI.drafts[key]
+    row.preview:SetText(draft and ("|cffd9b56aDraft:|r " .. draft:gsub("[\r\n]+", " ")) or UI.PreviewOf(th))
     row.preview:SetShown(not short)
     if short then row.pill:SetCount(0); row.quiet:Hide() end
     -- leave room for the badge or the quiet dot, so the preview never runs under them
@@ -1302,7 +1311,7 @@ function UI:SortedKeys(tab)
     local function recent(a, b) return (threads[a].order or 0) > (threads[b].order or 0) end
     if how == "name" then
         local names = {}
-        for _, k in ipairs(keys) do names[k] = tostring((TG:ThreadDisplay(k))):lower() end
+        for _, k in ipairs(keys) do names[k] = TG.Lower(tostring((TG:ThreadDisplay(k)))) end
         table.sort(keys, function(a, b)
             if names[a] ~= names[b] then return names[a] < names[b] end
             return recent(a, b)
@@ -1818,7 +1827,8 @@ function UI:UpdateHeaderButtons(th)
     self.whoBtn:SetShown(isGroup)
     if isGroup and self.selected then self:UpdateWhoButton(self.selected) end
     self.favBtn:SetShown(th ~= nil)
-    self.inviteBtn:SetShown(isReq)
+    local canInvite = isReq and not th.joined
+    self.inviteBtn:SetShown(canInvite)
     if th then
         if th.fav then
             self.favBtn.star:SetVertexColor(1, 0.82, 0.1)
@@ -1829,11 +1839,13 @@ function UI:UpdateHeaderButtons(th)
         end
     end
     -- the name gets whatever the buttons leave
-    self.headerBtn:SetPoint("TOPRIGHT", -(isGroup and 266 or isReq and 148 or th and 78 or 48), -6)
+    self.headerBtn:SetPoint("TOPRIGHT", -(isGroup and 266 or canInvite and 148 or th and 78 or 48), -6)
 end
 
 -- Closes whatever panel is open over the conversation.
 function UI:CloseOverlays()
+    local was = self.switching
+    self.switching = true -- what's underneath isn't read just because a panel on the way out uncovers it
     TG.Picker:Close()
     if TG.NewChat then TG.NewChat:Close() end
     TG.Settings:Close()
@@ -1842,6 +1854,7 @@ function UI:CloseOverlays()
     TG.ChannelList:Close()
     TG.Requests:ClosePanel()
     TG.Search:Close()
+    self.switching = was
 end
 
 -- A passing note in the open conversation (not saved), e.g. who is online in a group.
@@ -1914,6 +1927,7 @@ end
 function UI:SetTab(tab)
     self:Create()
     if TG.Help then TG.Help:Close() end
+    self.switching = true -- closing a panel below doesn't mean you've seen the conversation under it
     if self.tab ~= tab then
         TG.Picker:Close()
         if TG.NewChat then TG.NewChat:Close() end
@@ -1928,6 +1942,7 @@ function UI:SetTab(tab)
     if tab ~= "queue" then TG.Requests.handOpen = nil end
     self:UpdateNewButton()
     self:UpdateTabs()
+    self.switching = nil
     if self.tab ~= tab then return end -- the tab isn't available (no requests); UpdateTabs moved on
     -- The conversation last open in this tab - unless it has moved to another tab since
     -- (a request that was starred, a stranger who became a request...).
@@ -1937,7 +1952,7 @@ function UI:SetTab(tab)
         key = self:FirstKey()
         self.selectedByTab[tab] = key
     end
-    if key then self:Select(key) else self:ShowEmpty() end
+    if key then self:Select(key, tab == "queue") else self:ShowEmpty() end -- the Lobby opens on its overview
     self.tab = tab
     self:RefreshList()
     if tab == "queue" then TG.Requests:OpenPanel(true) end -- start on the overview
@@ -1997,7 +2012,7 @@ function UI:RenderMessage(th, m, name, color, idx)
 end
 
 -- The small line under the name.
-local function subLine(th, key)
+function UI.SubLine(th, key)
     local parts = {}
     if th.kind == "GROUP" then
         parts[1] = th.code and ("Code: " .. th.code) or "Invite code unknown"
@@ -2030,9 +2045,51 @@ local function subLine(th, key)
     return table.concat(parts, "  \194\183  ")
 end
 
-function UI:Select(key)
+-- Unsent text stays with its conversation (until you log out): writing to Anna and then opening Bo's chat
+-- must not leave Anna's text in the box, one Enter away from Bo.
+function UI:SwapDraft(key)
+    if not self.input or key == self.selected then return end
+    if self.selected and TG.db.threads[self.selected] then
+        local text = self.input:GetText() or ""
+        self.drafts[self.selected] = text:match("%S") and text or nil
+    end
+    -- typed while no conversation was open: it stays for the one that opens now
+    if not self.selected and key and not self.drafts[key] then return end
+    self.swapping = true
+    self.input:SetText(key and self.drafts[key] or "")
+    self.swapping = nil
+end
+
+function UI:UpdateSubHeader(key)
+    if not self.subHeader or not key or self.selected ~= key then return end
+    local th = TG.db.threads[key]
+    if th then self.subHeader:SetText(self.SubLine(th, key)) end
+end
+
+-- Opens a conversation from anywhere (a pop-up, a key, the player search): the window comes up and whatever
+-- panel is on top of the conversation goes.
+function UI:Open(key, focus)
+    if not TG.db.threads[key] then return end
+    self:Show()
+    self:CloseOverlays()
+    if TG.Help then TG.Help:Close() end
+    self:Select(key)
+    if focus then self.input:SetFocus() end
+end
+
+-- A panel closed: the conversation underneath is back, drawn again. It counts as read once it's really on
+-- screen (UpdateCovered), not when the next panel opens straight away.
+function UI:AfterPanel()
+    if not (self.frame and self.frame:IsShown()) then return end
+    local key = self.selected or self:FirstKey()
+    if key then self:Select(key, true) else self:ShowEmpty() end
+end
+
+-- quiet: it's opened underneath a panel (the Lobby overview), so its messages stay unread.
+function UI:Select(key, quiet)
     local th = TG.db.threads[key]
     if not th then return end
+    self:SwapDraft(key)
     local tab = UI.TabOf(th)
     if self.tab == "all" and UI.InAll(th) then tab = "all" end
     if tab ~= self.tab then
@@ -2042,12 +2099,12 @@ function UI:Select(key)
     end
     self.selectedByTab[tab] = key
     self.selected = key
-    th.unread = 0
+    if not quiet and not self.switching and not self:Covered() then th.unread = 0 end
 
     local name, color = TG:ThreadDisplay(key)
     self.header:SetText(name)
     self.header:SetTextColor(color[1], color[2], color[3])
-    self.subHeader:SetText(subLine(th, key))
+    self.subHeader:SetText(self.SubLine(th, key))
     self:UpdateHeaderButtons(th)
 
     local view = self.msgs
@@ -2066,6 +2123,7 @@ function UI:Select(key)
 end
 
 function UI:ShowEmpty()
+    self:SwapDraft(nil)
     self.selected = nil
     self.header:SetText("No conversation selected")
     self.header:SetTextColor(0.47, 0.47, 0.47)
@@ -2086,14 +2144,20 @@ end
 -- Hooks from Core
 ---------------------------------------------------------------------------
 
--- A panel (settings, new group, follow channels, your channels) covers the conversation.
+-- A panel (settings, New chat, new group, follow channels, your channels...) covers the conversation.
 function UI:OverlayShown()
     return TG.Settings:IsShown() or TG.Groups:IsPanelShown() or TG.Channels:IsPanelShown()
-        or TG.ChannelList:IsShown() or TG.Requests:IsPanelShown() or TG.Search:IsShown() or false
+        or TG.ChannelList:IsShown() or TG.Requests:IsPanelShown() or TG.Search:IsShown()
+        or (TG.NewChat and TG.NewChat:IsShown()) or (TG.Help and TG.Help:IsShown()) or false
+end
+
+-- Not on screen: a panel is on top, or the window or the whole interface is hidden (Alt+Z, a cutscene).
+function UI:Covered()
+    return not (self.frame and self.frame:IsVisible()) or self:OverlayShown()
 end
 
 function UI:IsViewing(key)
-    return self.frame and self.frame:IsShown() and self.selected == key and not self:OverlayShown() or false
+    return self.selected == key and not self:Covered()
 end
 
 function UI:OnThreadUpdated(key, incoming)
@@ -2102,27 +2166,42 @@ function UI:OnThreadUpdated(key, incoming)
     local th = TG.db.threads[key]
     local sameTab = th and UI.Belongs(th, self.tab)
     if (not self.selected or not TG.db.threads[self.selected]) and sameTab then
-        self:Select(key)
+        self:Select(key, self:OverlayShown())
         return
     end
     if key == self.selected and th then
         if #th.msgs == 1 then
-            self:Select(key) -- clears the "New conversation" hint
+            self:Select(key, self:OverlayShown()) -- clears the "New conversation" hint
         else
             local name, color = TG:ThreadDisplay(key)
             self:RenderMessage(th, th.msgs[#th.msgs], name, color)
+            -- a busy channel left open for hours: draw it afresh now and then, so old lines don't pile up
+            local max = tonumber(TG.db.settings.maxPerThread) or 200
+            if #self.msgs.items > max + 80 and self.msgs.atEnd ~= false then self:Reload(key) end
         end
     end
     self:RefreshList()
 end
 
 function UI:OnThreadDeleted(key)
+    self.drafts[key] = nil
     if not self.frame then return end
     if self.selected == key then
         local first = self:FirstKey()
-        if first then self:Select(first) else self:ShowEmpty() end
+        if first then self:Select(first, self:OverlayShown()) else self:ShowEmpty() end
     end
     self:RefreshList()
+end
+
+-- Messages were added in between, changed or removed (guild history): draws the whole conversation again if
+-- it's the open one. You stay where you had scrolled to, and it only counts as read when it's on screen.
+function UI:Reload(key)
+    if not self.frame or not self.frame:IsShown() then return end
+    if self.selected ~= key or not TG.db.threads[key] then self:RefreshList() return end
+    local view = self.msgs
+    local fromBottom = not view:AtBottom() and (view:Range() - view:Scroll()) or nil
+    self:Select(key, not self:IsViewing(key))
+    if fromBottom then view:ScrollTo(view:Range() - fromBottom) end
 end
 
 function UI:OnShow()
@@ -2140,7 +2219,8 @@ function UI:OnShow()
     local th = key and TG.db.threads[key]
     if not th or not UI.Belongs(th, self.tab) then key = self:FirstKey() end
     self:UpdateNewButton()
-    if key then self:Select(key) else self:ShowEmpty() end
+    -- quiet: another page may open right on top (/tg config). If not, it's read as soon as it's on screen.
+    if key then self:Select(key, true) else self:ShowEmpty() end
     self:RefreshList()
     TG:RefreshUnread()
     -- back where you were: the Requests or Business overview, if that was open

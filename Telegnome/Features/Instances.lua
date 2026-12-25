@@ -54,7 +54,22 @@ function D:Check()
         TG.db.instance = { type = itype, name = name, keys = {}, group = D.GroupFor(itype) }
         self:Entered()
     elseif cur then
+        -- a ghost running back from the graveyard hasn't left: the chat stays until you're alive somewhere else
+        if UnitIsGhost and UnitIsGhost("player") then return end
         self:Leave()
+    end
+end
+
+-- Your party became a raid (or the other way round) while you're inside: the group talks in another chat now.
+-- If you follow the old one for this instance, the new one is followed too.
+function D:GroupChanged()
+    local inst = TG.db and TG.db.instance
+    if not inst or not (IsInGroup and IsInGroup()) then return end
+    local group = D.GroupFor(inst.type)
+    if inst.group == nil or inst.group == group then return end
+    inst.group = group
+    for _, mode in pairs(inst.keys or {}) do
+        if mode == "temp" then self:Start(true) return end
     end
 end
 
@@ -110,7 +125,8 @@ function D:Entered()
 end
 
 -- Follows the instance's chats for as long as you're inside.
-function D:Start()
+-- quiet: the conversation you're in stays open
+function D:Start(quiet)
     local inst = TG.db.instance
     if not inst then
         TG:Print("You're not in a dungeon, raid or battleground.")
@@ -134,7 +150,7 @@ function D:Start()
     end
     TG.UI:RefreshList()
     TG:RefreshUnread()
-    if first and TG.UI.frame and TG.UI.frame:IsShown() and TG.UI.tab == "all" then TG.UI:Select(first) end
+    if first and not quiet and TG.UI.frame and TG.UI.frame:IsShown() and TG.UI.tab == "all" then TG.UI:Open(first) end
 end
 
 -- Leaving: the pins go; chats followed just for this instance are unfollowed. With "clear on new group"
@@ -179,34 +195,40 @@ function D:Hold(key, alert)
     if how == "all" then return false end
     if how == "count" then return true end
     if not (alert or TG:PassesNotifyFilter(key)) then return true end -- would have stayed quiet anyway
-    local held = self.held or { count = 0, keys = {}, seen = {} }
+    local held = self.held or { keys = {}, seen = {} }
     self.held = held
-    held.count = held.count + 1
-    if not held.seen[key] then
-        held.seen[key] = true
-        held.keys[#held.keys + 1] = key
-    end
+    if not held.seen[key] then held.keys[#held.keys + 1] = key end
+    held.seen[key] = (held.seen[key] or 0) + 1
     return true
 end
 
 function D:AfterCombat()
     local held = self.held
     self.held = nil
-    if not held or held.count == 0 then return end
+    if not held then return end
+    -- only what you haven't read during the fight
+    local keys, count = {}, 0
+    for _, key in ipairs(held.keys) do
+        local th = TG.db.threads[key]
+        if th and (th.unread or 0) > 0 then
+            keys[#keys + 1] = key
+            count = count + held.seen[key]
+        end
+    end
+    if count == 0 then return end
     local names = {}
-    for i = 1, math.min(3, #held.keys) do
-        local name, color = TG:ThreadDisplay(held.keys[i])
+    for i = 1, math.min(3, #keys) do
+        local name, color = TG:ThreadDisplay(keys[i])
         names[i] = ("|cff%s%s|r"):format(TG.UI.hex(color), name)
     end
     local who = table.concat(names, ", ")
-    if #held.keys > 3 then who = who .. (" and %d more"):format(#held.keys - 3) end
-    local first = held.keys[1]
+    if #keys > 3 then who = who .. (" and %d more"):format(#keys - 3) end
+    local first = keys[1]
     TG:MaybePlaySound(first, true)
     if TG.Toast then
-        TG.Toast:Notice(("|cffffd100%d new message%s|r"):format(held.count, held.count == 1 and "" or "s"),
+        TG.Toast:Notice(("|cffffd100%d new message%s|r"):format(count, count == 1 and "" or "s"),
             "From " .. who .. ". Click to open.", function()
-                TG.UI:Show()
-                if TG.db.threads[first] then TG.UI:Select(first) end
+                if TG.db.threads[first] then TG.UI:Open(first) else TG.UI:Show() end
             end)
     end
 end
@@ -216,13 +238,18 @@ end
 ---------------------------------------------------------------------------
 
 local f = CreateFrame("Frame")
-for _, ev in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_ENABLED" }) do
+for _, ev in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_ENABLED", "PLAYER_UNGHOST",
+    "GROUP_ROSTER_UPDATE" }) do
     pcall(f.RegisterEvent, f, ev)
 end
 f:SetScript("OnEvent", function(_, event)
     if not TG.db then return end
     if event == "PLAYER_REGEN_ENABLED" then
         D:AfterCombat()
+        return
+    end
+    if event == "GROUP_ROSTER_UPDATE" then
+        D:GroupChanged()
         return
     end
     -- the instance info settles a moment after the loading screen

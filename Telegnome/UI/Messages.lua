@@ -71,6 +71,7 @@ end
 
 function View:ScrollTo(y)
     self.frame:SetVerticalScroll(math.max(0, math.min(self:Range(), y)))
+    self.atEnd = self:AtBottom() -- remembered: once the window changes size it can't be told any more
 end
 
 function View:ScrollToBottom()
@@ -285,13 +286,13 @@ function View:Relayout(keepBottom)
         self.frames[i].item = nil
     end
     self:Finish(true)
-    if keepBottom then self:ScrollToBottom() end
+    if keepBottom then self:ScrollToBottom() else self:ScrollTo(self:Scroll()) end
 end
 
 function View:QueueRelayout()
     if self.pending or #self.items == 0 then return end
     self.pending = true
-    local bottom = self:AtBottom()
+    local bottom = self.atEnd ~= false
     C_Timer.After(0.05, function()
         self.pending = false
         self:Relayout(bottom)
@@ -309,6 +310,7 @@ function View:Clear()
         f.item = nil
     end
     self.total, self.topPad = 0, 0
+    self.atEnd = true
     self.frame:SetVerticalScroll(0)
 end
 
@@ -319,7 +321,7 @@ function View:Append(item)
         self.items[n] = item
         return
     end
-    local bottom = self:AtBottom()
+    local bottom = self.atEnd ~= false
     local prev = self.items[n - 1]
     local f = self.frames[n]
     if not f then

@@ -130,6 +130,37 @@ function TG.Utf8Left(s, maxChars)
     return s:sub(1, i - 1)
 end
 
+-- Upper and lower case for letters beyond a-z too: the game's string.lower leaves "Å", "Ö", "É" and Cyrillic
+-- letters as they are, so "åsa" and "Åsa" would count as two people. Every letter keeps its length in bytes,
+-- so positions found in the lowered text fit the original.
+local LOWER, UPPER = {}, {}
+do
+    local function pair(upper, lower) LOWER[upper], UPPER[lower] = lower, upper end
+    for b = 128, 158 do -- À to Þ (not the × sign)
+        if b ~= 151 then pair("\195" .. string.char(b), "\195" .. string.char(b + 32)) end
+    end
+    for b = 144, 159 do pair("\208" .. string.char(b), "\208" .. string.char(b + 32)) end -- А to П
+    for b = 160, 175 do pair("\208" .. string.char(b), "\209" .. string.char(b - 32)) end -- Р to Я
+    pair("\208\129", "\209\145") -- Ё
+end
+function TG.Lower(s)
+    s = s:lower()
+    if not s:find("[\195\208]") then return s end
+    return (s:gsub("[\195\208][\128-\191]", LOWER))
+end
+
+-- The first letter as a capital, the way names are written.
+function TG.Capital(s)
+    local two = s:sub(1, 2)
+    if UPPER[two] then return UPPER[two] .. s:sub(3) end
+    return (s:gsub("^%l", string.upper))
+end
+
+-- The text box of one of the game's pop-up questions. Its name differs between versions of the game.
+function TG.PopupBox(dialog)
+    return (dialog.GetEditBox and dialog:GetEditBox()) or dialog.editBox or dialog.EditBox
+end
+
 function TG.FullName(name)
     if type(name) ~= "string" or name == "" then return nil end
     if not name:find("-", 1, true) then
@@ -151,7 +182,7 @@ function TG.WhisperTarget(fullName)
 end
 
 function TG.WhisperKey(fullName)
-    return "W:" .. fullName:lower()
+    return "W:" .. TG.Lower(fullName)
 end
 
 function TG:Print(...)
@@ -205,7 +236,72 @@ function TG:PrintGroupNames()
     self:Print("Your realm: " .. q(GetNormalizedRealmName and GetNormalizedRealmName()))
 end
 
--- v0.1 keyed character threads case-sensitively; v0.2 uses lowercase keys.
+-- "w:pal" and "W:Pal" -> "W:pal", the form WhisperKey makes. Other keys are left alone.
+local function whisperKeyOf(key)
+    if type(key) == "string" and key:sub(1, 2):lower() == "w:" then return "W:" .. TG.Lower(key:sub(3)) end
+    return key
+end
+
+-- Two conversations with the same person become one: the newer one, with the older one's messages in front
+-- and whatever only the older one knew (pinned, muted, class...). Whether it is a Lobby card is the newer one's.
+local CARD_FIELDS = { req = true, biz = true, reqT = true, invited = true, joined = true, applied = true, archived = true }
+local function mergeThreads(a, b, max)
+    if (a.order or 0) < (b.order or 0) then a, b = b, a end
+    local all = {}
+    for _, m in ipairs(b.msgs or {}) do all[#all + 1] = m end
+    for _, m in ipairs(a.msgs or {}) do all[#all + 1] = m end
+    local pos = {}
+    for i, m in ipairs(all) do pos[m] = i end
+    table.sort(all, function(x, y)
+        if (x.t or 0) ~= (y.t or 0) then return (x.t or 0) < (y.t or 0) end
+        return pos[x] < pos[y]
+    end)
+    while #all > max do table.remove(all, 1) end
+    for k, v in pairs(b) do
+        if a[k] == nil and not CARD_FIELDS[k] then a[k] = v end
+    end
+    a.msgs, a.unread = all, (a.unread or 0) + (b.unread or 0)
+    return a
+end
+
+-- 1.3.1: every login used to rename "W:pal" to "w:pal", so the next whisper opened a second conversation, and
+-- the login after that threw the newer one away. Puts all whisper keys in one form and joins the doubles.
+local function repairWhisperKeys(db)
+    local function moved(t)
+        local out = {}
+        for key in pairs(t) do
+            if whisperKeyOf(key) ~= key then out[#out + 1] = key end
+        end
+        return out
+    end
+    for _, key in ipairs(moved(db.threads)) do
+        local nk, th = whisperKeyOf(key), db.threads[key]
+        db.threads[key] = nil
+        local there = db.threads[nk]
+        db.threads[nk] = there and mergeThreads(there, th, tonumber(db.settings.maxPerThread) or 200) or th
+    end
+    for _, key in ipairs(moved(db.contacts)) do
+        local nk, c = whisperKeyOf(key), db.contacts[key]
+        db.contacts[key] = nil
+        local there = db.contacts[nk]
+        if there then
+            if (there.last or 0) < (c.last or 0) then there, c = c, there end
+            for k, v in pairs(c) do if there[k] == nil then there[k] = v end end
+            c = there
+        end
+        db.contacts[nk] = c
+    end
+    -- people you grouped with (a time per person, and their name and class)
+    for _, t in ipairs({ db.grouped or {}, db.groupedInfo or {} }) do
+        for _, key in ipairs(moved(t)) do
+            local nk, v = whisperKeyOf(key), t[key]
+            t[key] = nil
+            if type(v) == "number" and type(t[nk]) == "number" then v = math.max(v, t[nk]) end
+            t[nk] = v
+        end
+    end
+end
+
 local function migrate(db)
     -- 1.0: five of today's chats per section instead of eight (the betas started at 8)
     if not db.sectionLimit5 then
@@ -263,15 +359,7 @@ local function migrate(db)
         db.settings.recruiting = false
         db.requestsTick070 = true
     end
-    local moves = {}
-    for key in pairs(db.threads) do
-        if key:sub(1, 2) == "W:" and key ~= key:lower() then moves[#moves + 1] = key end
-    end
-    for _, key in ipairs(moves) do
-        local nk = key:lower()
-        if not db.threads[nk] then db.threads[nk] = db.threads[key] end
-        db.threads[key] = nil
-    end
+    repairWhisperKeys(db)
     for key, th in pairs(db.threads) do
         if not db.contacts[key] then
             local last = th.msgs and th.msgs[#th.msgs]
@@ -471,18 +559,21 @@ function TG:AddMessage(key, info, outgoing, text, extra)
     th.archived = nil -- a new message brings it back from Archive
 
     -- auto-invite: whispering the keyword gets an invite straight away
+    local autoInvited = false
     if not outgoing and (info.kind == "WHISPER" or info.kind == "BN") and self.Requests and self.Requests.MaybeAutoInvite then
-        self.Requests:MaybeAutoInvite(key, th, text)
+        autoInvited = self.Requests:MaybeAutoInvite(key, th, text)
     end
 
     if outgoing then
-        th.unread = 0
+        -- answering means you've read it - but not when the do not disturb auto-reply answered for you
+        if not TG.IsAutoReply(text) then th.unread = 0 end
     elseif not self.UI:IsViewing(key) then
         th.unread = (th.unread or 0) + 1
         -- do not disturb: no sound, no pop-up preview. In combat they wait for the fight to end.
         if not db.settings.dnd and not (self.Instances and self.Instances:Hold(key, alert)) then
             self:MaybePlaySound(key, alert)
-            if not ((info.kind == "WHISPER" or info.kind == "BN") and self.Requests
+            -- already invited by the keyword: the normal pop-up, not "wants an invite"
+            if autoInvited or not ((info.kind == "WHISPER" or info.kind == "BN") and self.Requests
                 and self.Requests:MaybeOfferInvite(key, th, text)) then
                 self.Toast:OnIncoming(key, text, extra and extra.from, alert, extra and extra.cls)
             end
@@ -632,6 +723,7 @@ function TG:SetMuted(key, on)
     if th then th.muted = on and true or nil end
     local c = self.db.contacts[key]
     if c then c.muted = on and true or nil end
+    self.UI:UpdateSubHeader(key) -- "Muted" under the name
     self.UI:RefreshList()
 end
 
@@ -764,6 +856,9 @@ end
 ---------------------------------------------------------------------------
 
 TG.AUTO_PREFIX = "[Auto-reply] "
+function TG.IsAutoReply(text)
+    return type(text) == "string" and text:sub(1, #TG.AUTO_PREFIX) == TG.AUTO_PREFIX
+end
 local AUTO_COOLDOWN = 1800 -- seconds before the same person gets another auto-reply
 
 function TG:SetDND(on, silent)
@@ -781,7 +876,7 @@ end
 function TG:MaybeAutoReply(key, text)
     local s = self.db.settings
     if not (s.dnd and s.dndReply) then return end
-    if type(text) ~= "string" or text:sub(1, #TG.AUTO_PREFIX) == TG.AUTO_PREFIX then return end
+    if type(text) ~= "string" or TG.IsAutoReply(text) then return end
     local msg = strtrim(s.dndMessage or "")
     if msg == "" then return end
 
@@ -873,7 +968,8 @@ end
 function TG:MostRecentUnread()
     local best, bestOrder
     for key, th in pairs(self.db.threads) do
-        if (th.unread or 0) > 0 and th.kind ~= "CHANNEL" and (not bestOrder or (th.order or 0) > bestOrder) then
+        -- the same chats as the counter: Party, Raid and Instance count, a quiet channel doesn't
+        if (th.unread or 0) > 0 and self.Channels.Counts(th) and (not bestOrder or (th.order or 0) > bestOrder) then
             best, bestOrder = key, th.order or 0
         end
     end
@@ -883,9 +979,7 @@ end
 -- Open (or create) a conversation without a message, e.g. from the New message picker.
 function TG:OpenConversation(key, info)
     self:EnsureThread(key, info)
-    self.UI:Show()
-    self.UI:Select(key)
-    self.UI.input:SetFocus()
+    self.UI:Open(key, true)
 end
 
 function TG:DeleteThread(key)
@@ -989,8 +1083,9 @@ function TG:OnChatEvent(event, ...)
     if not outgoing then self:MaybeAutoReply(key, text) end
 
     -- Hidden messages skip the default handler, so keep R (reply) working.
-    if not outgoing and self.db.settings.hideFromChat and ChatEdit_SetLastTellTarget then
-        pcall(ChatEdit_SetLastTellTarget, sender, BN_EVENTS[event] and "BN_WHISPER" or "WHISPER")
+    if not outgoing and self.db.settings.hideFromChat then
+        local set = ChatEdit_SetLastTellTarget or (ChatFrameUtil and ChatFrameUtil.SetLastTellTarget)
+        if set then pcall(set, sender, BN_EVENTS[event] and "BN_WHISPER" or "WHISPER") end
     end
 end
 
@@ -1050,10 +1145,19 @@ function TG:OnFeedbackEvent(event, ...)
     if not (key and threads[key]) then return end
     local short = Ambiguate and Ambiguate(sender, "short") or sender
     local note = (type(text) == "string" and text ~= "") and (": " .. text) or "."
+    -- the game says this again after every message you send them: once every ten minutes is enough
+    local function once(line)
+        local msgs = threads[key].msgs
+        for i = #msgs, math.max(1, #msgs - 30), -1 do
+            if time() - (msgs[i].t or 0) > 600 then break end
+            if msgs[i].sys and msgs[i].text == line then return end
+        end
+        self:AddSystemLine(key, line)
+    end
     if event == "CHAT_MSG_AFK" then
-        self:AddSystemLine(key, short .. " is away" .. note)
+        once(short .. " is away" .. note)
     elseif event == "CHAT_MSG_DND" then
-        self:AddSystemLine(key, short .. " does not want to be disturbed" .. note)
+        once(short .. " does not want to be disturbed" .. note)
     elseif event == "CHAT_MSG_IGNORED" then
         self:AddSystemLine(key, short .. " is ignoring you. Your message wasn't delivered.")
     end
@@ -1071,12 +1175,14 @@ function TG:QueueRefresh()
 end
 
 -- Only hides what OnChatEvent can read and store; restricted messages stay in the main chat.
-local function chatFilter(_, _, ...)
+local function chatFilter(_, event, ...)
     if not (TG.db and TG.db.settings.hideFromChat) then return false end
     local msg, author = ...
     local guid, bnID = select(12, ...)
     if isSecret(msg) or isSecret(author) or isSecret(guid) or isSecret(bnID) then return false end
-    return true
+    -- no way to tell who it is (Battle.net not ready yet): Telegnome can't keep it, so it stays in the main chat
+    if BN_EVENTS[event] then return bnID ~= nil and bnID ~= 0 end
+    return type(author) == "string" and author ~= ""
 end
 
 function TG:InstallChatFilter()
@@ -1158,9 +1264,7 @@ function Telegnome_OpenUnreadBinding()
         TG.UI:Toggle()
         return
     end
-    TG.UI:Show()
-    TG.UI:CloseOverlays()
-    TG.UI:Select(key)
+    TG.UI:Open(key)
 end
 
 ---------------------------------------------------------------------------

@@ -266,7 +266,8 @@ test("hidden messages loaded: Guild chat drawn again after 10 s and 1 min", func
     local orig = TG.UI.Select
     TG.UI.Select = function(self, key) if key == "C:GUILD" then draws = draws + 1 end return orig(self, key) end
     L:Import("GUILD", true)
-    eq(draws, 0, "not yet")
+    eq(draws, 1, "drawn when they come in")
+    draws = 0
     Mock.Flush(11)
     eq(draws, 1, "after 10 s")
     Mock.Flush(60)
@@ -286,8 +287,92 @@ test("no hidden messages: no extra drawing", function()
     local orig = TG.UI.Select
     TG.UI.Select = function(self, key) draws = draws + 1 return orig(self, key) end
     L:Import("GUILD", true)
+    draws = 0 -- (drawn once when they came in)
     L:OnMessageUpdated(42, 3)
     Mock.Flush(70)
     eq(draws, 0)
     TG.UI.Select = orig
+end)
+
+-- The texts on screen in the open conversation.
+local function onScreen()
+    local out = {}
+    for _, it in ipairs(TG.UI.msgs.items) do if it.kind == "msg" then out[#out + 1] = it.text end end
+    return table.concat(out, " | ")
+end
+
+test("history loaded while Guild is open: shown in order, the newest not twice", function()
+    local list = sample()
+    list[3].messageId = mid(time() - 1, 3)
+    setClub(list)
+    fresh()
+    TG:AddMessage("C:GUILD", { kind = "CHANNEL" }, false, "caught live", { from = "Tinkspark" })
+    TG.UI:Show()
+    TG.UI:CloseOverlays()
+    TG.UI:Select("C:GUILD")
+    L:Import("GUILD", true)
+    eq(onScreen(), "anyone up for deadmines? | gz on the mount! | caught live")
+end)
+
+test("loading again in the same login doesn't count old hidden messages as missed", function()
+    setClub({ { messageId = mid(time() - 600, 1), content = "|Kw1|k", author = { name = "Danzul", classID = 1 } } })
+    local th = fresh()
+    th.msgs[#th.msgs + 1] = { t = time() - 9000, text = "old live", from = "Elowen" }
+    L:Import("GUILD", true)
+    th.unread = 0
+    T.notices = {}
+    -- the first try at login: the guild isn't loaded yet. Then CLUB_STREAMS_LOADED tries again.
+    local streams = C_Club.GetStreams
+    C_Club.GetStreams = function() return {} end
+    L:AutoLoad()
+    C_Club.GetStreams = streams
+    L:AutoLoad()
+    Mock.Flush(30)
+    eq(#T.notices, 0, "no missed pop-up")
+    eq(th.unread, 0)
+end)
+
+test("redrawing keeps your place when you've scrolled up", function()
+    local view = TG.UI.msgs
+    TG.UI:Select("C:GUILD")
+    local at
+    local was = { view.AtBottom, view.Range, view.Scroll, view.ScrollTo }
+    view.AtBottom = function() return false end
+    view.Range = function() return 500 end
+    view.Scroll = function() return 120 end
+    view.ScrollTo = function(_, y) at = y end
+    TG.UI:Reload("C:GUILD")
+    view.AtBottom, view.Range, view.Scroll, view.ScrollTo = was[1], was[2], was[3], was[4]
+    eq(at, 120)
+end)
+
+test("login: hidden messages from further back than your own last one are loaded again", function()
+    -- yesterday: two messages while you were away (hidden codes), then you logged in and one came in live
+    local g = {
+        { messageId = mid(now - 90000, 1), content = "|Kw1|k", author = { name = "Elowen", classID = 11 } },
+        { messageId = mid(now - 89000, 2), content = "|Kw2|k", author = { name = "Bramblewick", classID = 8 } },
+        { messageId = mid(now - 50000, 3), content = "|Kw3|k", author = { name = "Tinkspark", classID = 9 } },
+        { messageId = mid(now - 300, 4), content = "|Kw4|k", author = { name = "Elowen", classID = 11 } },
+    }
+    setClub(g, nil, 1) -- the game starts with only the newest
+    local th = fresh()
+    th.msgs = {
+        { t = now - 90000, text = "|Kw91|k", from = "Elowen", cid = L.MsgKey(g[1].messageId), saved = true, lt = true },
+        { t = now - 89000, text = "|Kw92|k", from = "Bramblewick", cid = L.MsgKey(g[2].messageId), saved = true, lt = true },
+        { t = now - 50000, text = "caught live", from = "Tinkspark", cid = L.MsgKey(g[3].messageId) },
+    }
+    th.clubSeenV, th.timeFix121, th.deduped120 = 2, true, true
+    th.clubSeen = {}
+    for i = 1, 3 do th.clubSeen[L.MsgKey(g[i].messageId)] = now - 50000 end
+    L:AutoLoad()
+    Mock.Flush(30)
+    eq(T.Texts("C:GUILD"), "|Kw1|k | |Kw2|k | caught live | |Kw4|k")
+    check(th.clubFrom == nil, "done with that")
+end)
+
+test("messages from the same second keep their order", function()
+    local list = {}
+    for i = 1, 60 do list[i] = { t = 100 + math.floor(i / 20), text = i } end
+    L.SortByTime(list)
+    for i = 1, 60 do if list[i].text ~= i then check(false, "moved: " .. i) break end end
 end)

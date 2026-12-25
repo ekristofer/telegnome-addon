@@ -115,3 +115,23 @@ test("slash help prints", function()
     SlashCmdList.TELEGNOME("help")
     check(T.TakePrints():find("/tg"), "help lists commands")
 end)
+
+test("the auto-reply doesn't mark the whisper as read", function()
+    T.Whisper("Waiting", "you around?")
+    Mock.Fire("CHAT_MSG_WHISPER_INFORM", TG.AUTO_PREFIX .. "busy", "Waiting", "", "", "Waiting", "", 0, 0, "", 0, 2, "")
+    eq(TG.db.threads["W:waiting"].unread, 1, "still unread")
+    Mock.Fire("CHAT_MSG_WHISPER_INFORM", "hi!", "Waiting", "", "", "Waiting", "", 0, 0, "", 0, 2, "")
+    eq(TG.db.threads["W:waiting"].unread, 0, "read once you answer yourself")
+end)
+
+test("people you grouped with this week count as friends, also without realm names", function()
+    T.Whisper("Winterhold Dd", "hi")
+    local th = TG.db.threads["W:winterhold dd"]
+    check(not TG:IsFriendly(th), "a stranger first")
+    TG.db.grouped = { ["W:winterhold dd"] = time() }
+    check(TG.Social:GroupedAt(th), "grouped")
+    eq(TG:SectionOf(th), "friends")
+    TG.db.grouped = { ["W:winterhold dd"] = time() - 8 * 86400 }
+    check(not TG:IsFriendly(th), "not after a week")
+    TG.db.grouped = nil
+end)

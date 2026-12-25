@@ -103,3 +103,15 @@ test("combat: pop-ups held, one summary afterwards", function()
     D:AfterCombat()
     check(T.notices[1] and T.notices[1].title:find("new message"), "summary: " .. tostring(T.notices[1] and T.notices[1].title))
 end)
+
+test("combat summary leaves out what you read during the fight", function()
+    Mock.combat = true
+    T.Whisper("Readone", "hey")
+    T.Whisper("Unreadone", "hello")
+    TG:MarkRead({ "W:readone" })
+    T.notices = {}
+    Mock.combat = false
+    D:AfterCombat()
+    check(T.notices[1] and T.notices[1].title:find("1 new message|r"), "one: " .. tostring(T.notices[1] and T.notices[1].title))
+    check(T.notices[1] and not T.notices[1].body:find("Readone"), "without the read one")
+end)

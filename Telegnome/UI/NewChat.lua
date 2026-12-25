@@ -196,10 +196,7 @@ function N:Close(quiet)
     TG.Picker:Close()
     self.panel:Hide()
     UI:UpdateNewButton()
-    if not quiet and UI.frame and UI.frame:IsShown() then
-        local key = UI.selected or UI:FirstKey()
-        if key then UI:Select(key) else UI:ShowEmpty() end
-    end
+    if not quiet then UI:AfterPanel() end
 end
 
 function N:Toggle()

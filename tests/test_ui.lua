@@ -161,3 +161,69 @@ test("themes", function()
     end
     eq(TG.db.settings.theme, "brass")
 end)
+
+test("right-click a person: Telegnome's own menu, never the game's", function()
+    local gameMenu = 0
+    FriendsFrame_ShowDropdown = function() gameMenu = gameMenu + 1 end
+    FriendsFrame_ShowBNDropdown = FriendsFrame_ShowDropdown
+    T.Whisper("Menu Person", "hi")
+    UI:OpenContactMenu("W:menu person", UIParent)
+    eq(gameMenu, 0, "the game's menu isn't opened")
+    for _, want in ipairs({ "^Invite to group", "^Add friend", "^Ignore", "^Copy name", "^Add note", "^Forget contact" }) do
+        check(Mock.MenuItem(want), want)
+    end
+    Mock.invited = {}
+    Mock.MenuItem("^Invite to group").fn()
+    eq(Mock.invited[1] and Mock.invited[1].name, "Menu Person")
+    Mock.popups = {}
+    Mock.MenuItem("^Copy name").fn()
+    eq(Mock.popups[1] and Mock.popups[1].data, "Menu Person")
+    FriendsFrame_ShowDropdown, FriendsFrame_ShowBNDropdown = nil, nil
+end)
+
+test("right-click a Battle.net friend: invite only when they're in this game", function()
+    Mock.bnFriends = { { bnetAccountID = 5, accountName = "Mo", battleTag = "Mo#11",
+        gameAccountInfo = { isOnline = true, clientProgram = "WoW", characterName = "Molly Mo" } } }
+    TG.db.threads["BN:Mo#11"] = { kind = "BN", name = "Mo", battleTag = "Mo#11", msgs = {}, unread = 0 }
+    UI:OpenContactMenu("BN:Mo#11", UIParent)
+    check(Mock.MenuItem("^Invite Molly Mo"), "invite by character")
+    Mock.bnFriends[1].gameAccountInfo.clientProgram = "App"
+    UI:OpenContactMenu("BN:Mo#11", UIParent)
+    check(not Mock.MenuItem("^Invite "), "no invite in the launcher")
+    check(Mock.MenuItem("^Copy BattleTag"), "copy")
+    TG:ForgetContact("BN:Mo#11")
+    Mock.bnFriends = {}
+end)
+
+test("a message that came in under a panel counts as read when the panel closes", function()
+    UI:Show()
+    UI:CloseOverlays()
+    UI:Select("W:listguy")
+    TG.Search:Open()
+    UI:UpdateCovered()
+    T.Whisper("Listguy", "psst")
+    eq(TG.db.threads["W:listguy"].unread, 1, "covered")
+    TG.Search:Close()
+    UI:UpdateCovered()
+    eq(TG.db.threads["W:listguy"].unread, 0, "on screen again")
+end)
+
+test("typing a two-part name offers to whisper it", function()
+    local P = TG.Picker
+    local offered
+    P.search = P.search or { GetText = function() return "" end }
+    local get = P.search.GetText
+    P.search.GetText = function() return "nova  starling" end
+    for _, e in ipairs(P:Gather("nova  starling")) do if e.cat == "new" then offered = e end end
+    P.search.GetText = get
+    check(offered, "an entry")
+    eq(offered and offered.info.name, "Nova Starling")
+end)
+
+test("the list preview shows raid icons, and search skips hidden guild messages", function()
+    check(UI.PreviewOf({ kind = "WHISPER", msgs = { { text = "kill {skull}" } } }):find("RaidTargetingIcon_8"), "icon")
+    TG.db.threads["C:GUILD"] = { kind = "CHANNEL", ctype = "GUILD", name = "Guild", unread = 0,
+        msgs = { { t = time(), text = "|Kw112|k", saved = true } } }
+    eq(#TG.Search.Find("w112"), 0)
+    TG.db.threads["C:GUILD"] = nil
+end)

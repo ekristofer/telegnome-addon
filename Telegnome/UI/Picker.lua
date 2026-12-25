@@ -50,14 +50,13 @@ function P:Create()
     search:SetPoint("TOPRIGHT", -2, 0)
     search:SetHeight(24)
     search:SetMaxLetters(64)
-    search:SetScript("OnTextChanged", function()
+    search:SetScript("OnTextChanged", function(s)
+        P.placeholder:SetShown((s:GetText() or "") == "")
         P.offset = 0
         P:Refresh()
     end)
     search:SetScript("OnEnterPressed", function() P:ChooseFirst() end)
     search:SetScript("OnEscapePressed", function() TG.NewChat:Close() end)
-    search:SetScript("OnEditFocusGained", function() P.placeholder:Hide() end)
-    search:SetScript("OnEditFocusLost", function(s) P.placeholder:SetShown(s:GetText() == "") end)
     self.search = search
 
     local placeholder = search:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -124,7 +123,7 @@ function P:Gather(filter)
     local myRealm = GetNormalizedRealmName and GetNormalizedRealmName()
     local myKey = type(myName) == "string" and TG.FullName(myName) and TG.WhisperKey(TG.FullName(myName)) or nil
     -- never list yourself (your guild roster includes you)
-    if type(myName) == "string" then seenName[(myName:lower():gsub("[%s%-']", ""))] = true end
+    if type(myName) == "string" then seenName[(TG.Lower(myName):gsub("[%s%-']", ""))] = true end
 
     local function add(key, info, match, cat, sub, shortMatch, offline)
         if seen[key] or key == myKey then return end
@@ -140,7 +139,7 @@ function P:Gather(filter)
             end
         end
         local readable = type(name) == "string" and not name:find("|K", 1, true)
-        local plainName = readable and name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):lower() or nil
+        local plainName = readable and TG.Lower((name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))) or nil
         if searching then
             if not match:find(filter, 1, true) and not (plainName or ""):find(filter, 1, true) then return end
         end
@@ -158,7 +157,7 @@ function P:Gather(filter)
         local key, info = TG:WhisperInfo(fullName)
         if not key then return end
         info.class = info.class or class
-        add(key, info, info.name:lower(), cat, sub, fullName:lower():match("^[^%-]+"))
+        add(key, info, TG.Lower(info.name), cat, sub, TG.Lower(fullName):match("^[^%-]+"))
     end
     local now = time()
 
@@ -173,8 +172,8 @@ function P:Gather(filter)
     for _, r in ipairs(recent) do
         local c = r.c
         local info = { kind = c.kind, name = c.name, battleTag = c.battleTag, class = c.class, guid = c.guid }
-        local match = ((c.kind == "BN" and c.battleTag) or c.name or ""):lower()
-        local short = (c.name or ""):lower():match("^[^%-#]+")
+        local match = TG.Lower((c.kind == "BN" and c.battleTag) or c.name or "")
+        local short = TG.Lower(c.name or ""):match("^[^%-#]+")
         local recentNow = now - (c.last or 0) < RECENT_DAYS * 86400
         add(r.key, info, match, recentNow and "recent" or "older", "talked " .. UI.ShortTime(c.last or now), short)
     end
@@ -212,8 +211,8 @@ function P:Gather(filter)
             -- BattleTag, and the character they're playing if they're in WoW
             local g = acct.gameAccountInfo
             local char = g and type(g.characterName) == "string" and g.characterName or ""
-            add(key, info, (acct.battleTag .. " " .. char):lower(), "friends",
-                offline and "Battle.net, offline" or "Battle.net", acct.battleTag:lower():match("^[^#]+"), offline)
+            add(key, info, TG.Lower(acct.battleTag .. " " .. char), "friends",
+                offline and "Battle.net, offline" or "Battle.net", TG.Lower(acct.battleTag):match("^[^#]+"), offline)
         end
     end
     local friendsOn, friendsOff = {}, {}
@@ -227,8 +226,8 @@ function P:Gather(filter)
         for _, fi in ipairs(list) do
             local key, info = TG:WhisperInfo(fi.name, fi.guid)
             if key then
-                add(key, info, info.name:lower(), "friends", offline and "friend, offline" or "friend",
-                    fi.name:lower():match("^[^%-]+"), offline)
+                add(key, info, TG.Lower(info.name), "friends", offline and "friend, offline" or "friend",
+                    TG.Lower(fi.name):match("^[^%-]+"), offline)
             end
         end
     end
@@ -265,9 +264,10 @@ function P:Gather(filter)
     addBN(bnOffline, true)
     addFriends(friendsOff, true)
 
-    -- 7. Start a whisper to whatever was typed
-    if searching and not exact and not filter:find("#", 1, true) and not filter:find("%s") then
-        local typed = strtrim(self.search and self.search:GetText() or filter):gsub("^%l", string.upper)
+    -- 7. Start a whisper to whatever was typed: one name, or two parts ("Winterhold Dd" on WoW Forever)
+    if searching and not exact and not filter:find("#", 1, true) and not filter:find("%S%s+%S+%s+%S") then
+        local typed = strtrim(self.search and self.search:GetText() or filter):gsub("%s+", " ")
+        typed = typed:gsub("%S+", TG.Capital)
         local key, info = TG:WhisperInfo(typed)
         if key and not seen[key] then
             out[#out + 1] = { key = key, info = info, name = "Whisper " .. typed, color = { 1, 0.82, 0 },
@@ -333,7 +333,7 @@ P.NONE = {
 
 function P:Refresh()
     if not self.frame or not self.frame:IsShown() then return end
-    local filter = strtrim(self.search:GetText() or ""):lower()
+    local filter = TG.Lower(strtrim(self.search:GetText() or ""))
     local results = self:Filtered(self:Gather(filter), filter ~= "")
     self.results = results
 
@@ -418,10 +418,24 @@ function P:ShowIn(area)
     self.cat = "all"
     self.frame:Show()
     self.search:SetText("")
-    self.placeholder:Hide()
+    self.placeholder:Show()
     self.search:SetFocus()
+    -- the game only knows your guild's members once it's asked: the list fills in when the answer comes
+    local ask = (C_GuildInfo and C_GuildInfo.GuildRoster) or GuildRoster
+    if ask and IsInGuild and IsInGuild() then pcall(ask) end
     self:Refresh()
     C_Timer.After(0, function() P:Refresh() end) -- once the frame has its size
+end
+
+do
+    local watch = CreateFrame("Frame")
+    pcall(watch.RegisterEvent, watch, "GUILD_ROSTER_UPDATE")
+    watch:SetScript("OnEvent", function()
+        -- it can come in bursts: once, a moment later
+        if P.rosterQueued or not (P.frame and P.frame:IsShown()) then return end
+        P.rosterQueued = true
+        C_Timer.After(0.5, function() P.rosterQueued = nil; P:Refresh() end)
+    end)
 end
 
 function P:Close()

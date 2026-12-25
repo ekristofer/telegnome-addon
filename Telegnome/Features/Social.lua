@@ -92,13 +92,8 @@ function X:GroupedAt(th)
     if TG.db.settings.groupedFriends == false then return nil end
     local g = TG.db.grouped
     if not g then return nil end
-    local name = th.name
-    if not name:find("-", 1, true) then
-        local realm = myRealm()
-        if not realm then return nil end
-        name = name .. "-" .. realm
-    end
-    local t = g[TG.WhisperKey(name)]
+    -- the same form NoteGroup saves: with your realm added, or the bare name where there are no realms (Forever)
+    local t = g[TG.WhisperKey(TG.FullName(th.name) or th.name)]
     if type(t) == "number" and time() - t < WEEK then return t end
     return nil
 end
@@ -126,7 +121,7 @@ function X:SetNote(key, text)
     text = type(text) == "string" and text:gsub("^%s+", ""):gsub("%s+$", "") or ""
     c.note = text ~= "" and text or nil
     local UI = TG.UI
-    if UI.frame and UI.frame:IsShown() and UI.selected == key then UI:Select(key) end
+    UI:UpdateSubHeader(key)
     if TG.Requests:IsPanelShown() then TG.Requests:Refresh() end
 end
 
@@ -140,14 +135,14 @@ function X:EditNote(key)
             hasEditBox = true,
             maxLetters = 80,
             OnShow = function(self, data)
-                local box = self.editBox or self.EditBox
+                local box = TG.PopupBox(self)
                 if box then
                     box:SetText(X:GetNote(data or self.data) or "")
                     box:HighlightText()
                 end
             end,
             OnAccept = function(self, data)
-                local box = self.editBox or self.EditBox
+                local box = TG.PopupBox(self)
                 if box then X:SetNote(data or self.data, box:GetText()) end
             end,
             EditBoxOnEnterPressed = function(box)

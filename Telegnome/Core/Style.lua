@@ -151,7 +151,11 @@ function S.SetTheme(id)
     end
     S.Repaint()
     if TG.db then
-        if TG.UI then TG.UI:UpdateTabs() end
+        if TG.UI then
+            TG.UI:UpdateTabs()
+            local msgs = TG.UI.msgs -- the bubbles of the open conversation
+            if msgs then msgs:Relayout(msgs.atEnd ~= false) end
+        end
         if TG.Toast then TG.Toast:Update() end
         if TG.Minimap then TG.Minimap:Update() end
         if TG.Slay and TG.Slay:IsOn() then TG.Slay:Apply() end
@@ -362,8 +366,11 @@ function S.Button(parent, text, w, h, primary)
     hl:SetPoint("BOTTOMRIGHT", -1, 1)
     S.Paint(hl, "hi", 0.12)
 
-    b:SetScript("OnMouseDown", function(s) if s:IsEnabled() then s.fs:SetPoint("CENTER", 1, -1) end end)
-    b:SetScript("OnMouseUp", function(s) s.fs:SetPoint("CENTER", 0, 0) end)
+    -- a pressed button's text moves a pixel - not on buttons whose text sits at the left (lists, dropdowns):
+    -- there a second anchor would pull the text to the middle for good
+    local function centred(s) return s.fs:GetNumPoints() == 1 and (s.fs:GetPoint()) == "CENTER" end
+    b:SetScript("OnMouseDown", function(s) if s:IsEnabled() and centred(s) then s.fs:SetPoint("CENTER", 1, -1) end end)
+    b:SetScript("OnMouseUp", function(s) if centred(s) then s.fs:SetPoint("CENTER", 0, 0) end end)
     b:HookScript("OnDisable", function(s) s.fs:SetTextColor(0.5, 0.5, 0.5) end)
     b:HookScript("OnEnable", function(s) s.fs:SetTextColor(S.GOLD[1], S.GOLD[2], S.GOLD[3]) end)
     return b

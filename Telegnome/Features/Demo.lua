@@ -270,6 +270,9 @@ function D:Command(arg)
         self:Requests()
     elseif arg == "business" or arg == "biz" then
         self:Business()
+    elseif arg == "chat" or arg == "chats" then
+        -- the Chats tab, also when the samples are already on
+        if self.on then UI:Show() UI:CloseOverlays() UI:SetTab("all") else self:Start() end
     elseif arg == "off" or arg == "stop" then
         self:Stop()
     elseif arg == "on" or arg == "start" then

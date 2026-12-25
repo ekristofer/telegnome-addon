@@ -58,7 +58,7 @@ test("do not disturb and pop-ups off", function()
 end)
 
 test("several messages count up", function()
-    Toast.count, Toast.expanded = 0, false
+    Toast.expanded = false
     incoming("W:magey", "one")
     local s = incoming("W:magey", "two")
     check(s.title:find("2 new"), "(2 new): " .. s.title)

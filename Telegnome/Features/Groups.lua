@@ -488,8 +488,7 @@ function G:Join(code, name, created)
     if p and p.code == c then TG.db.pendingInvite = nil end
     self:JoinChannel(th)
     self:ClosePanel()
-    UI:Show()
-    UI:Select(key)
+    UI:Open(key)
     return key, th
 end
 
@@ -1041,7 +1040,7 @@ function G:ClosePanel()
     if not self:IsPanelShown() then return end
     self.panel:Hide()
     UI:UpdateNewButton()
-    if UI.frame:IsShown() and UI.selected then UI:Select(UI.selected) end
+    UI:AfterPanel()
 end
 
 function G:TogglePanel()

@@ -11,6 +11,15 @@ function T.Boot()
     Mock.Flush(10)
 end
 
+-- Logs out and in again: the addon is loaded fresh with the same saved data (TelegnomeDB). TG is the new one,
+-- so don't keep things from it in locals across a Relog.
+function T.Relog()
+    Mock.frames, Mock.timers, StaticPopupDialogs = {}, {}, {}
+    LoadAddon()
+    TG = ns.TG
+    T.Boot()
+end
+
 local current
 function test(name, fn)
     current = { name = name, ok = true, msg = nil }

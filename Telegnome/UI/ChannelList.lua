@@ -46,7 +46,7 @@ function L.Collect()
             e.unknown = not th or th.unknown
         elseif ch.community then
             e.kind = "community"
-            e.label = ch.name
+            e.label = TG.Channels.NiceName(ch.name)
         elseif server[base] or BLIZZARD[base] then
             e.kind = "blizzard"
             e.label = ch.name
@@ -150,7 +150,7 @@ local function createRow(parent, i)
     row.open:SetScript("OnClick", function()
         if row.entry and row.entry.key and TG.db.threads[row.entry.key] then
             L:Close()
-            UI:Select(row.entry.key)
+            UI:Open(row.entry.key)
         end
     end)
 
@@ -276,7 +276,7 @@ end
 function L:Close()
     if not self:IsShown() then return end
     self.frame:Hide()
-    if UI.frame:IsShown() and UI.selected then UI:Select(UI.selected) end
+    UI:AfterPanel()
 end
 
 function L:Toggle()

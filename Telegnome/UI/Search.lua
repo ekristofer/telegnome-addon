@@ -19,7 +19,7 @@ function F:Remember(query)
     if #q < 2 then return end
     local list = TG.db.recentSearches or {}
     for i = #list, 1, -1 do
-        if type(list[i]) ~= "string" or list[i]:lower() == q:lower() then table.remove(list, i) end
+        if type(list[i]) ~= "string" or TG.Lower(list[i]) == TG.Lower(q) then table.remove(list, i) end
     end
     table.insert(list, 1, q)
     for i = #list, F.MAX_RECENT + 1, -1 do list[i] = nil end
@@ -78,16 +78,17 @@ end
 function F.Find(query, scope)
     local out = {}
     if type(query) ~= "string" then return out end
-    local q = query:lower():gsub("^%s+", ""):gsub("%s+$", "")
+    local q = TG.Lower(query):gsub("^%s+", ""):gsub("%s+$", "")
     if #q < 2 then return out end
     for key, th in pairs(TG.db.threads) do
         if (not scope or key == scope) and th.msgs then
             for i, m in ipairs(th.msgs) do
-                if not m.sys and type(m.text) == "string" then
+                -- (saved guild messages the game only gives as a code can't be searched)
+                if not m.sys and type(m.text) == "string" and not m.text:find("|K", 1, true) then
                     local text = plain(m.text)
-                    local pos = text:lower():find(q, 1, true)
+                    local pos = TG.Lower(text):find(q, 1, true)
                     if pos then
-                        out[#out + 1] = { key = key, idx = i, t = m.t or 0, out = m.out, from = m.from,
+                        out[#out + 1] = { key = key, idx = i, msg = m, t = m.t or 0, out = m.out, from = m.from,
                             snippet = F.Snippet(text, pos, #q) }
                     end
                 end
@@ -138,7 +139,12 @@ local function createRow(parent, i)
         F:Remember(F.box:GetText())
         F:Close()
         UI:Select(r.key)
-        UI.msgs:Reveal(r.idx)
+        -- new messages may have pushed old ones out since the search: look it up again
+        local idx
+        for i, m in ipairs(TG.db.threads[r.key].msgs) do
+            if m == r.msg then idx = i break end
+        end
+        UI.msgs:Reveal(idx)
     end)
     return row
 end

@@ -7,7 +7,7 @@ local _, ns = ...
 local TG = ns.TG
 local S = TG.Style
 local UI = TG.UI
-local T = { count = 0, expanded = false, remaining = 0 }
+local T = { counts = {}, waiting = {}, expanded = false, remaining = 0 }
 TG.Toast = T
 
 local PILL_W, PILL_H = 66, 32
@@ -124,13 +124,14 @@ function T:Create()
         end
         if button == "RightButton" then
             TG:MarkAllRead()
+            T.waiting = {}
             T:Collapse()
             return
         end
         -- a notice (e.g. "Requests are on") leads to its own place
         local action = T.expanded and T.action
         if action then
-            T.action = nil
+            T.action, T.notice = nil, nil
             T:Collapse()
             action()
             return
@@ -138,20 +139,14 @@ function T:Create()
         local key = (T.expanded and T.key and TG.db.threads[T.key] and T.key) or TG:MostRecentUnread()
         T:Collapse()
         if key then
-            UI:Show()
-            TG.Picker:Close()
-            TG.Settings:Close()
-            TG.Groups:ClosePanel()
-            TG.Channels:ClosePanel()
-            TG.ChannelList:Close()
-            TG.Requests:ClosePanel()
             local th = TG.db.threads[key]
             if th and th.req then
                 -- collected in the Lobby: open LFM or Business with the cards, not the conversation
+                UI:Show()
+                UI:CloseOverlays()
                 TG.Requests:OpenPanel(nil, th.biz and "business" or "requests")
             else
-                UI:Select(key)
-                UI.input:SetFocus()
+                UI:Open(key, true)
             end
         else
             UI:Toggle()
@@ -188,7 +183,7 @@ function T:ShowTooltip()
     end
     local unread = {}
     for key, th in pairs(TG.db.threads) do
-        if (th.unread or 0) > 0 and th.kind ~= "CHANNEL" then unread[#unread + 1] = { key = key, th = th } end
+        if (th.unread or 0) > 0 and TG.Channels.Counts(th) then unread[#unread + 1] = { key = key, th = th } end
     end
     table.sort(unread, function(a, b) return (a.th.order or 0) > (b.th.order or 0) end)
     if #unread == 0 then
@@ -258,8 +253,16 @@ end
 function T:Collapse()
     if not self.frame or not self.expanded then return end
     self.expanded = false
-    self.count = 0
-    self.action = nil
+    self.counts = {}
+    self.action, self.notice = nil, nil
+    -- something was waiting its turn: show that next
+    if TG.db.settings.dnd then self.waiting = {} end
+    local nextUp = table.remove(self.waiting, 1)
+    while nextUp and GetTime() - nextUp.at > T.KEEP do nextUp = table.remove(self.waiting, 1) end
+    if nextUp then
+        self:ShowNotice(nextUp)
+        return
+    end
     self.full:Hide()
     self.fullSpin:Stop()
     local keep = self:ShouldShowPill()
@@ -369,9 +372,12 @@ function T:OnIncoming(key, text, from, force, cls)
         local c = classColor(cls)
         text = (c and ("|cff%s%s|r"):format(UI.hex(c), from) or from) .. ": " .. text
     end
-    self.count = (self.expanded and not self.action and self.count or 0) + 1
+    -- a pop-up you can answer ("wants an invite", "Click to follow Party chat") comes back after the message
+    if self.expanded and self.notice and self.notice.action then table.insert(self.waiting, 1, self.notice) end
+    if not self.expanded then self.counts = {} end
+    self.counts[key] = (self.counts[key] or 0) + 1 -- per conversation: "(3 new)" is about the name in front of it
     self.key = key
-    self.action = nil
+    self.action, self.notice = nil, nil
     local name, color = TG:ThreadDisplay(key)
     local icon, label = "", ""
     local th = TG.db.threads[key]
@@ -384,25 +390,40 @@ function T:OnIncoming(key, text, from, force, cls)
         end
         if th.req then label = self.LOBBY_LABEL[th.biz and "business" or "requests"] end
     end
-    local more = self.count > 1 and ("  |cff888888(" .. self.count .. " new)|r") or ""
+    local n = self.counts[key]
+    local more = n > 1 and ("  |cff888888(" .. n .. " new)|r") or ""
     self:Show(("%s|cff%s%s|r%s%s"):format(icon, UI.hex(color), name, label, more), text)
 end
 
--- A pop-up that isn't a message. Clicking it runs `action`.
+-- A pop-up that isn't a message. Clicking it runs `action`. When another one is showing they take turns, so
+-- "You have new mail" doesn't wipe out "Click to follow Party chat" right after a loading screen.
+T.KEEP = 60 -- seconds: one that has waited longer than this is dropped
 function T:Notice(title, body, action)
     local s = TG.db.settings
     if s.dnd or not s.notify then return false end
-    self.key = nil
-    self.count = 0
-    self.action = action
-    self:Show(title, body)
+    local n = { title = title, body = body, action = action, at = GetTime() }
+    if self.expanded and self.notice then
+        if self.notice.title == title and self.notice.body == body then
+            self:ShowNotice(n) -- the same again: just start its time over
+        else
+            self.waiting[#self.waiting + 1] = n
+        end
+        return true
+    end
+    self:ShowNotice(n)
     return true
 end
 
-function T:Preview()
+function T:ShowNotice(n)
     self.key = nil
-    self.count = 0
-    self.action = nil
+    self.counts = {}
+    self.notice, self.action = n, n.action
+    self:Show(n.title, n.body)
+end
+
+function T:Preview()
+    self.key, self.action, self.notice = nil, nil, nil
+    self.counts = {}
     self:Show("Telegnome", "This is how new messages will appear. Click to open, right-click to mark all as read.")
 end
 

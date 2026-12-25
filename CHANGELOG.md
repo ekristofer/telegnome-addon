@@ -1,5 +1,63 @@
 # Changelog
 
+## 1.3.1
+
+Conversations
+- Fixed whisper conversations splitting in two after logging in again, and the newer half being lost at the login after that. Each login renamed saved conversations to a key that new whispers didn't use. Doubles that are still in your saved data are joined at the first login: messages, pin, unread count and notes. Messages that were already lost can't be brought back.
+- The Do not disturb auto-reply no longer marks the whisper as read, and doesn't count as "Replied" in the Lobby.
+- Opening the Lobby, or switching between Chats and the Lobby, no longer marks the first card as read.
+- A message that arrives while a panel covers the open conversation counts as read when you close the panel.
+- "Count people I grouped with in the last week as friends" (Settings > Chats) works again; it never matched anyone on characters without a realm name.
+- The Direct message search offers to whisper a name with two parts, like "Winterhold Dd".
+- List previews and Lobby cards show raid icons instead of {skull}.
+- Unsent text stays with its conversation. It used to stay in the message box when you opened another chat, one Enter away from the wrong person. The list shows "Draft: ..." for conversations with unsent text. Drafts last until you log out or reload.
+- A message only counts as read when the conversation is really on screen. Not while New chat, Settings or the help covers it, not when Settings opens on top of a closed window (/tg config), and not while the interface is hidden (Alt+Z, a cutscene).
+- Names and search words with letters beyond a-z (å, ä, ö, é, Cyrillic) match in upper and lower case. "åsa" typed in New chat and a whisper from "Åsa" are one conversation now; ones that were split are joined at the first login. Alert words, filtered channels and the search follow too.
+- Clicking a search result finds the right message also when new messages have pushed old ones out since the search.
+- "X is away" shows once every ten minutes in a conversation, not after every message you send.
+- With whispers hidden from the main chat, a Battle.net whisper Telegnome can't place stays in the main chat instead of disappearing.
+- Making the window smaller keeps the newest message in view.
+- A busy channel left open for hours no longer slows the window down.
+
+Channels
+- "More channels" can be unfolded, and a channel moved there can be moved back.
+- Communities show their name ("Swedish Gnomes - General") instead of "Community:217388342:1", and following one brings in its messages.
+
+Right-click menu
+- Right-clicking a person opens Telegnome's own menu: Invite, Add friend, Ignore, Copy name (or Copy BattleTag) and the Telegnome entries. It used to open the game's player menu, whose other entries the game can block with "Telegnome has been blocked from an action only available to the Blizzard UI". Report and the other game entries are no longer in it; use the game's own chat for those.
+
+Lobby and combat
+- A friend who is invited by the auto-invite keyword no longer also gets a "wants an invite" pop-up.
+- The question about clearing old LFM cards also comes when the new listing pauses Business.
+- The summary after combat leaves out conversations you read during the fight.
+- Decline all and Clear all only touch the class you're filtering on, and only the cards that were there when you were asked.
+- Auto-invite invites people you declined for an earlier group.
+- Business that was paused when you logged out opens again at login if you aren't listed.
+- Logging in or reloading while listed no longer asks about clearing old cards.
+- The button next to Start in Business shows the time that's left while it's open.
+- Dying in a dungeon and running back no longer unfollows its chat. When your party becomes a raid inside, Raid chat is followed as well.
+
+Pop-ups
+- Pop-ups take turns. New mail used to wipe out "Click to follow Party chat" or "wants an invite" right after a loading screen. A message still shows at once, and a pop-up you can click comes back after it.
+- "(2 new)" counts the messages from the person named in the pop-up, not from everyone.
+- Clicking a pop-up closes New chat, Search and the help if they're on top of the conversation.
+- The "Open the newest unread message" key and the counter's tooltip include Party, Raid and Instance chat, like the counter itself.
+
+Look
+- `/tg demo chat` goes to the Chats samples also when the demo is already on; it used to turn the demo off.
+- Choosing a theme recolours the open conversation. Muting shows under the name straight away. Text in the LFM, Business and time buttons no longer moves to the middle after a click.
+
+Guild and Officer history
+- Messages loaded while Guild or Officer chat is open show straight away in the right order. Before, the newest one was shown twice until you reopened the chat. Your scroll position is kept.
+- Old messages are no longer counted as missed when the history loads twice in one login.
+- Search skips saved messages whose text the game hides.
+- After logging in, messages from while you were away come back also when they're older than the last one you saw live. Before, only the newest ones did.
+- Messages from the same second keep their order.
+- New chat asks the game for the guild's members, so the Guild filter isn't empty until you've opened the guild window.
+
+Tests
+- 55 new tests (167 in total), and `T.Relog()` to test what happens across logins.
+
 ## 1.3.0
 
 Dungeons, raids and battlegrounds

@@ -35,11 +35,29 @@ local EVENT_TYPE = {
     CHAT_MSG_YELL = "YELL",
 }
 
-C.EVENTS = { CHAT_MSG_CHANNEL = true }
+-- Communities you've put in your chat are channels too, with their own event.
+local CHANNEL_EVENTS = { CHAT_MSG_CHANNEL = true, CHAT_MSG_COMMUNITIES_CHANNEL = true }
+C.EVENTS = { CHAT_MSG_CHANNEL = true, CHAT_MSG_COMMUNITIES_CHANNEL = true }
 for ev in pairs(EVENT_TYPE) do C.EVENTS[ev] = true end
 
 local function baseName(name)
     return name and (name:match("^(.-) %- ") or name) or "?"
+end
+
+-- A channel's name as people know it. A community's channel is called "Community:<club>:<stream>" by the game.
+function C.NiceName(name)
+    if type(name) ~= "string" then return "?" end
+    local club, stream = name:match("^Community:(%d+):(%d+)")
+    if not club then return baseName(name) end
+    local function ask(fn, ...)
+        if type(fn) ~= "function" then return nil end
+        local ok, info = pcall(fn, ...)
+        local n = ok and type(info) == "table" and info.name
+        return type(n) == "string" and n ~= "" and not TG.isSecret(n) and n or nil
+    end
+    local c = ask(C_Club and C_Club.GetClubInfo, club) or "Community"
+    local s = ask(C_Club and C_Club.GetStreamInfo, club, stream)
+    return (s and s ~= c) and (c .. " - " .. s) or c
 end
 
 function C.KeyForType(ctype)
@@ -100,16 +118,20 @@ end
 function C:Follow(ctype, cname)
     local key, name
     if ctype == "CHANNEL" then
-        name = baseName(cname)
-        key = C.KeyForChannel(name)
+        cname = baseName(cname)
+        name = C.NiceName(cname)
+        key = C.KeyForChannel(cname)
     else
         name = BUILTIN_NAME[ctype] or ctype
         key = C.KeyForType(ctype)
     end
     if TG.db.threads[key] then return key end
+    -- unfollowed and followed again by hand while inside a dungeon: it's yours now, leaving doesn't unfollow it
+    local inst = TG.db.instance
+    if inst and inst.keys then inst.keys[key] = nil end
     local th = TG:EnsureThread(key, { kind = "CHANNEL", name = name })
     th.ctype = ctype
-    th.cname = (ctype == "CHANNEL") and name or nil
+    th.cname = (ctype == "CHANNEL") and cname or nil
     th.notify = false -- pop-ups are chosen per channel
     -- followed before, just for a dungeon or raid: its history comes back
     local archive = TG.db.archive
@@ -163,7 +185,7 @@ function C.Words(src)
     if not list then
         list = {}
         for part in src:gmatch("[^,;]+") do
-            local word = strtrim(part):lower()
+            local word = TG.Lower(strtrim(part))
             if #word >= 2 then list[#list + 1] = word end
         end
         wordCache[src] = list
@@ -176,7 +198,7 @@ function C.MatchWords(src, text)
     if type(text) ~= "string" then return nil end
     local list = C.Words(src)
     if #list == 0 then return nil end
-    local lower = text:lower()
+    local lower = TG.Lower(text)
     for _, word in ipairs(list) do
         if lower:find(word, 1, true) then return word end
     end
@@ -231,7 +253,7 @@ function C.Highlight(th, text)
         for _, w in ipairs(C.Words(src)) do words[#words + 1] = w end
     end
     if #words == 0 then return text end
-    local lower, marks = text:lower(), {}
+    local lower, marks = TG.Lower(text), {}
     for _, w in ipairs(words) do
         local from = 1
         while true do
@@ -312,14 +334,14 @@ function C:AskWords(prompt, current, done, noHint)
             hasEditBox = true,
             maxLetters = 200,
             OnShow = function(self, data)
-                local box = self.editBox or self.EditBox
+                local box = TG.PopupBox(self)
                 if box then
                     box:SetText((data or self.data).current or "")
                     box:HighlightText()
                 end
             end,
             OnAccept = function(self, data)
-                local box = self.editBox or self.EditBox
+                local box = TG.PopupBox(self)
                 if box then (data or self.data).done(strtrim(box:GetText())) end
             end,
             EditBoxOnEnterPressed = function(box)
@@ -375,7 +397,7 @@ function C:OnEvent(event, ...)
     local text, sender = ...
     local guid = select(12, ...)
     local key
-    if event == "CHAT_MSG_CHANNEL" then
+    if CHANNEL_EVENTS[event] then
         local base = select(9, ...)
         if type(base) ~= "string" or TG.isSecret(base) then return end
         key = C.KeyForChannel(base)
@@ -419,9 +441,14 @@ function C:Send(th, text)
     self.sent = { th = th, text = text } -- so a filtered copy shows what you wrote from it
     local t = th.ctype
     if t == "CHANNEL" then
+        local club, stream = (th.cname or ""):match("^Community:(%d+):(%d+)")
+        if club and C_Club and C_Club.SendMessage then
+            C_Club.SendMessage(club, stream, text)
+            return true
+        end
         local id = channelID(th.cname or "")
         if id == 0 then
-            TG:Print("You're not in the channel " .. (th.cname or "?") .. " right now.")
+            TG:Print("You're not in the channel " .. C.NiceName(th.cname) .. " right now.")
             return false
         end
         send(text, "CHANNEL", nil, id)
@@ -452,7 +479,7 @@ function C:InstallChatFilter(add)
         local msg, sender = ...
         if TG.isSecret(msg) or TG.isSecret(sender) or TG.isSecret((select(12, ...))) then return false end
         local key
-        if event == "CHAT_MSG_CHANNEL" then
+        if CHANNEL_EVENTS[event] then
             local base = select(9, ...)
             if type(base) ~= "string" or TG.isSecret(base) then return false end
             key = C.KeyForChannel(base)
@@ -480,7 +507,7 @@ function C:OpenMenu(key, anchor)
             function() th.count = not C.Counts(th); TG:RefreshUnread(); UI:RefreshList() end)
         root:CreateCheckbox("Show under Channels (off: under More channels)",
             function() return th.inAll ~= false end,
-            function() th.inAll = (th.inAll == false) and nil or false; TG:RefreshUnread(); UI:RefreshList() end)
+            function() if th.inAll == false then th.inAll = nil else th.inAll = false end; TG:RefreshUnread(); UI:RefreshList() end)
         root:CreateCheckbox("Mute everything (alert words too)",
             function() return th.muted and true or false end,
             function() TG:SetMuted(key, not th.muted) end)
@@ -665,7 +692,7 @@ function C:CreatePanel()
     hide:SetPoint("BOTTOMLEFT", 12, 68)
     hide:SetScript("OnClick", function(s) TG.db.settings.hideChannels = s:GetChecked() and true or false end)
     S.Tooltip(hide, "Hide from main chat", "Messages in followed channels only show up in Telegnome. "
-        .. "Followed channels never count towards the missed-messages counter.")
+        .. "The same tick is in Settings > Chats.")
     self.hideCheck = hide
 
     ------------------------------------------------------------ Filtered channels
@@ -782,7 +809,7 @@ function C:FilterOptions()
         local name = list[i + 1]
         if type(name) == "string" and not TG.Groups.IsTelegnomeChannel(name) then
             local n = baseName(name)
-            out[#out + 1] = { key = C.KeyForChannel(n), name = n, ctype = "CHANNEL", cname = n }
+            out[#out + 1] = { key = C.KeyForChannel(n), name = C.NiceName(n), ctype = "CHANNEL", cname = n }
         end
     end
     return out
@@ -951,7 +978,7 @@ function C:RefreshPanel()
             self.channelNotify[i] = n
         end
         c.cname = name
-        c.label:SetText(name)
+        c.label:SetText(C.NiceName(name))
         local key = C.KeyForChannel(name)
         local followed = self:IsFollowedKey(key)
         c:SetChecked(followed)
@@ -993,10 +1020,7 @@ function C:ClosePanel()
     if not self:IsPanelShown() then return end
     self.panel:Hide()
     UI:UpdateNewButton()
-    if UI.frame:IsShown() then
-        local key = UI.selected or UI:FirstKey()
-        if key then UI:Select(key) end
-    end
+    UI:AfterPanel()
 end
 
 function C:TogglePanel()

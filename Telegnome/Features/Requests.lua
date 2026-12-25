@@ -331,7 +331,7 @@ function R:LookUp(key)
         return
     end
     local short = Ambiguate and Ambiguate(th.name, "short") or th.name
-    local pending = { key = key, name = short:lower(), t = GetTime() }
+    local pending = { key = key, name = TG.Lower(short), t = GetTime() }
     self.who = pending
     -- Take the answer ourselves instead of opening the game's Who window.
     if C_FriendList.SetWhoToUi then pcall(C_FriendList.SetWhoToUi, true) end
@@ -363,7 +363,7 @@ function R:OnWhoList()
     for i = 1, n do
         local info = C_FriendList.GetWhoInfo(i)
         local name = info and info.fullName
-        if th and type(name) == "string" and (Ambiguate and Ambiguate(name, "short") or name):lower() == w.name then
+        if th and type(name) == "string" and TG.Lower(Ambiguate and Ambiguate(name, "short") or name) == w.name then
             if type(info.level) == "number" and info.level > 0 then th.level = info.level end
             if type(info.filename) == "string" and info.filename ~= "" then th.class = info.filename end
             -- where they are, like shift-clicking a name in chat (kept with the time, since it changes)
@@ -377,6 +377,7 @@ function R:OnWhoList()
         end
     end
     self:EndWho()
+    UI:UpdateSubHeader(w.key)
     if th and not found then
         th.area, th.areaT = nil, nil -- offline: where they were no longer says anything
         local short = Ambiguate and Ambiguate(th.name, "short") or th.name
@@ -557,9 +558,9 @@ end
 -- "123", "123!" and "123 ?" match the keyword 123; "what's 123" doesn't.
 function R.MatchesKeyword(text, word)
     if type(text) ~= "string" or type(word) ~= "string" then return false end
-    local w = word:lower():gsub("^%s+", ""):gsub("%s+$", "")
+    local w = TG.Lower(word):gsub("^%s+", ""):gsub("%s+$", "")
     if w == "" then return false end
-    local t = text:lower():gsub("^%s+", ""):gsub("[%s%?!%.]+$", "")
+    local t = TG.Lower(text):gsub("^%s+", ""):gsub("[%s%?!%.]+$", "")
     return t == w
 end
 
@@ -588,7 +589,7 @@ function R:StartAuto()
         return
     end
     local minutes = tonumber(s.autoInviteMinutes) or 5
-    self.auto = { word = word, untilT = time() + minutes * 60, invited = {} }
+    self.auto = { word = word, untilT = time() + minutes * 60, invited = {}, since = GetTime() }
     if self.autoTicker then self.autoTicker:Cancel() end
     if C_Timer and C_Timer.NewTicker then
         self.autoTicker = C_Timer.NewTicker(5, function()
@@ -627,7 +628,8 @@ end
 function R:MaybeAutoInvite(key, th, text)
     if not self:AutoOn() or not th or (th.kind ~= "WHISPER" and th.kind ~= "BN") then return false end
     if not R.MatchesKeyword(text, self.auto.word) then return false end
-    if self.declined[key] or self.auto.invited[key] then return false end
+    -- someone you declined while this runs isn't invited; "sorry, full" from an earlier group doesn't count
+    if (self.declined[key] or -1) >= self.auto.since or self.auto.invited[key] then return false end
     local target, gameAccountID = R.InviteTarget(key, th)
     if not target then return false end -- a Battle.net friend who isn't in this game
     if inGroupAlready(target) then return false end
@@ -741,9 +743,28 @@ function R:OpenKeys(view)
     return out
 end
 
+-- The same, for the cards on screen: with a class filter on, only that class.
+function R:OpenShown()
+    local out = {}
+    for _, key in ipairs(self:FilteredKeys()) do
+        local th = TG.db.threads[key]
+        if not th.invited and not th.joined then out[#out + 1] = key end
+    end
+    return out
+end
+
+-- "Mage requests", "requests without a class" or "requests": what the class filter shows, for the questions.
+function R:ShownWord()
+    local c = self.classFilter
+    if not c then return "requests" end
+    if c == "UNKNOWN" then return "requests without a known class" end
+    return ((LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[c]) or c) .. " requests"
+end
+
 -- Sends the decline message to everyone still waiting and dismisses them, a few a second.
-function R:DeclineAll()
-    for i, key in ipairs(self:OpenKeys()) do
+-- keys: who was on the list when you were asked (someone new since then isn't declined unseen).
+function R:DeclineAll(keys)
+    for i, key in ipairs(keys or self:OpenShown()) do
         C_Timer.After((i - 1) * 0.4, function()
             local th = TG.db.threads[key]
             if th and th.req and not th.invited and not th.joined then R:Decline(key, true) end
@@ -752,8 +773,8 @@ function R:DeclineAll()
 end
 
 function R:ConfirmDeclineAll()
-    local n = #self:OpenKeys()
-    if n == 0 then return end
+    local keys = self:OpenShown()
+    if #keys == 0 then return end
     local s = TG.db.settings
     local text
     if self:View() == "business" then text = s.bizDeclineAll else text = s.declineReply end
@@ -765,14 +786,14 @@ function R:ConfirmDeclineAll()
     end
     if not StaticPopupDialogs.TELEGNOME_DECLINE_ALL then
         StaticPopupDialogs.TELEGNOME_DECLINE_ALL = {
-            text = "Decline %s requests?\n\n%s People you invited or who are in your group stay.",
+            text = "Decline %s?\n\n%s People you invited or who are in your group stay.",
             button1 = "Decline all",
             button2 = CANCEL or "Cancel",
-            OnAccept = function() R:DeclineAll() end,
+            OnAccept = function(self, data) R:DeclineAll(data or self.data) end,
             timeout = 0, whileDead = true, hideOnEscape = true,
         }
     end
-    StaticPopup_Show("TELEGNOME_DECLINE_ALL", n, what)
+    StaticPopup_Show("TELEGNOME_DECLINE_ALL", #keys .. " " .. self:ShownWord(), what, keys)
 end
 
 -- Declined: the conversation and the remembered contact go.
@@ -781,26 +802,28 @@ function R:Dismiss(key)
     self:Refresh()
 end
 
-function R:ClearAll()
-    for _, key in ipairs(self:Keys()) do TG:ForgetContact(key) end
+function R:ClearAll(keys)
+    for _, key in ipairs(keys or self:FilteredKeys()) do
+        if TG.db.threads[key] then TG:ForgetContact(key) end
+    end
     self:Refresh()
     TG:RefreshUnread()
 end
 
 function R:ConfirmClearAll()
-    local n = #self:Keys()
-    if n == 0 then return end
+    local keys = self:FilteredKeys()
+    if #keys == 0 then return end
     if not StaticPopupDialogs.TELEGNOME_CLEAR_REQUESTS then
         StaticPopupDialogs.TELEGNOME_CLEAR_REQUESTS = {
-            text = "Clear all %s requests?\n\nTheir conversations are closed and they're taken out of New message. "
+            text = "Clear %s?\n\nTheir conversations are closed and they're taken out of New message. "
                 .. "To keep someone, open their conversation and click the star first.",
             button1 = "Clear all",
             button2 = CANCEL or "Cancel",
-            OnAccept = function() R:ClearAll() end,
+            OnAccept = function(self, data) R:ClearAll(data or self.data) end,
             timeout = 0, whileDead = true, hideOnEscape = true,
         }
     end
-    StaticPopup_Show("TELEGNOME_CLEAR_REQUESTS", n)
+    StaticPopup_Show("TELEGNOME_CLEAR_REQUESTS", #keys .. " " .. self:ShownWord(), nil, keys)
 end
 
 -- Who of them is in your group by now?
@@ -818,7 +841,11 @@ function R:CheckGroup()
             if inGroup and not th.invited then th.invited, changed = time(), true end
         end
     end
-    if changed then self:Refresh() end
+    if changed then
+        self:Refresh()
+        local open = UI.selected and TG.db.threads[UI.selected]
+        if open and UI.frame then UI:UpdateHeaderButtons(open) end
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -1115,7 +1142,7 @@ end
 function R.Replied(th)
     for i = #th.msgs, 1, -1 do
         local m = th.msgs[i]
-        if m.out and not m.sys then return true end
+        if m.out and not m.sys and not TG.IsAutoReply(m.text) then return true end
     end
     return false
 end
@@ -1125,9 +1152,10 @@ end
 function R.CardLine(th)
     for i = #th.msgs, 1, -1 do
         local m = th.msgs[i]
-        if not m.sys then
-            if m.out then return "You: " .. tostring(m.text or ""), true, m.t end
-            return m.text or "", false, m.t
+        if not m.sys and not (m.out and TG.IsAutoReply(m.text)) then
+            local text = TG.ExpandIcons(tostring(m.text or ""))
+            if m.out then return "You: " .. text, true, m.t end
+            return text, false, m.t
         end
     end
     return "", false, nil
@@ -1522,7 +1550,7 @@ function R:Create()
             GameTooltip:SetOwner(s, "ANCHOR_BOTTOM")
             if class == "UNKNOWN" then
                 GameTooltip:SetText("Class unknown")
-                GameTooltip:AddLine("The game didn't say which class they are. Click Check on their request to look "
+                GameTooltip:AddLine("The game didn't say which class they are. Click /who on their card to look "
                     .. "them up.", 1, 1, 1, true)
             else
                 local c = RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
@@ -1685,14 +1713,12 @@ function R:UpdateStatus()
     local hosting = self:IsHosting() or (TG.Demo and TG.Demo.on) or false -- the samples look like a real listing
     local paused = s.business and s.businessPaused and "  Open for business is paused." or ""
     if self:View() == "business" then
-        local left = TG.Business:MinutesLeft()
         if s.business and s.businessPaused then
             set({ 1, 0.67, 0.2 }, self:IsHosting()
                 and "Paused while you're listed in the group finder. It opens again when you stop listing."
                 or "Paused while Collect now is on in LFM. It opens again when you stop collecting.")
         elseif s.business then
-            set(S.ONLINE, ("Open %s. Whispers from people you don't know land here.")
-                :format(left and ("- " .. left .. " min left") or "until you stop it"))
+            set(S.ONLINE, "You're open. Whispers from people you don't know land here.")
         else
             set(S.OFFLINE, "Closed. Write your ad, press Start, then Post it.")
         end
@@ -1910,7 +1936,7 @@ function R:FillRows()
     self.counts:SetText(("%d waiting  \194\183  %d replied  \194\183  %d invited  \194\183  %d in group")
         :format(waiting, replied, invited, joined))
     self.counts:SetShown(#keys > 0)
-    self.declineBtn:SetEnabled(#self:OpenKeys() > 0)
+    self.declineBtn:SetEnabled(#self:OpenShown() > 0)
     self.empty:SetShown(#keys == 0)
     -- an empty list that isn't collecting explains the tab instead (the same text as its ? card)
     if self:View() == "business" then
@@ -1930,7 +1956,9 @@ function R:UpdateSegments()
     local s = TG.db.settings
     for _, b in ipairs(self.segs) do
         local on, paused
-        if b.view == "business" then
+        if TG.Demo and TG.Demo.on then
+            on = b.view == self:View() -- the samples: the side you're looking at is the one collecting
+        elseif b.view == "business" then
             on, paused = TG.Business:IsOn(), s.business and s.businessPaused
         else
             on = self:Collecting() or self:AutoOn()
@@ -1980,20 +2008,27 @@ function R:ClosePanel(quiet)
     self.panel:Hide()
     UI:UpdateNewButton()
     if self.adEditor then self.adEditor:Hide() end
-    if not quiet and UI.frame:IsShown() and UI.selected and UI.tab == "queue" then
-        UI:Select(UI.selected)
-    end
+    if not quiet and UI.tab == "queue" then UI:AfterPanel() end
 end
 
 function R:TogglePanel()
     if self:IsPanelShown() then self:ClosePanel() else self:OpenPanel() end
 end
 
+R.SETTLE = 8 -- seconds after logging in or reloading before a listing counts as new
+
 -- Tells you once when your listing starts (or you become the leader of a listed group).
 function R:CheckHosting()
     local hosting = self:IsHosting()
     local bizHandled = false
-    if hosting ~= (self.wasHosting or false) and self.checkedOnce then
+    -- Just logged in or reloaded: the game may only say a moment later that you're listed. That isn't a new
+    -- listing, so nothing is asked, and Business is paused or resumed once it's clear (R.SETTLE seconds).
+    local settling = self.loginAt and GetTime() - self.loginAt < R.SETTLE
+    if settling and not self.settleQueued then
+        self.settleQueued = true
+        C_Timer.After(R.SETTLE, function() TG.Business:SyncPause() end)
+    end
+    if hosting ~= (self.wasHosting or false) and self.checkedOnce and not settling then
         bizHandled = TG.Business:OnHostingChanged(hosting)
     end
     if hosting and not self.wasHosting and self:IsActive() and not bizHandled then
@@ -2002,7 +2037,10 @@ function R:CheckHosting()
             TG.Toast:Notice("|cffffd100LFM is collecting|r", "Whispers from strangers go to Lobby > LFM. Click to open.",
                 function() R:OpenPanel(nil, "requests") end)
         end
-        if self.checkedOnce then self:OfferClearOld() end -- a new listing, not the one you logged in with
+    end
+    -- a new listing, not the one you logged in with (also when it pauses Business, which has its own pop-up)
+    if hosting and not self.wasHosting and self.checkedOnce and not settling and self:Collecting() then
+        self:OfferClearOld()
     end
     local changed = hosting ~= (self.wasHosting or false)
     self.wasHosting = hosting
@@ -2036,8 +2074,9 @@ for _, ev in ipairs({ "LFG_LIST_ACTIVE_ENTRY_UPDATE", "LFG_LIST_APPLICANT_UPDATE
     "GROUP_ROSTER_UPDATE", "PARTY_LEADER_CHANGED", "WHO_LIST_UPDATE", "PLAYER_ENTERING_WORLD" }) do
     pcall(f.RegisterEvent, f, ev)
 end
-f:SetScript("OnEvent", function(_, event)
+f:SetScript("OnEvent", function(_, event, isLogin, isReload)
     if not TG.db then return end
+    if event == "PLAYER_ENTERING_WORLD" and (isLogin or isReload) then R.loginAt = GetTime() end
     if event == "WHO_LIST_UPDATE" then
         R:OnWhoList()
     elseif event == "GROUP_ROSTER_UPDATE" then

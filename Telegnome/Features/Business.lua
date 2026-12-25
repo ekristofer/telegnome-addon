@@ -31,9 +31,14 @@ local function changed()
     if TG.Settings and TG.Settings.Refresh then pcall(TG.Settings.Refresh, TG.Settings) end
 end
 
--- "30 minutes" or "Until I stop it"
+-- What the button next to Start says. While it's open: how long is left (it can be started for another time
+-- than the one chosen here, with /tg business 45). Before that: the time you've chosen.
 function B.DurationLabel()
     local s = S()
+    if s.business then
+        local left = B:MinutesLeft()
+        return left and (left .. " min left") or "Until I stop it"
+    end
     if s.businessForever then return "Until I stop it" end
     return (tonumber(s.businessMinutes) or 30) .. " minutes"
 end
@@ -138,7 +143,7 @@ local BUILTIN = { GUILD = "Guild", OFFICER = "Officer", SAY = "Say", YELL = "Yel
 -- Where ads go: a chat type ("SAY") or a channel's name ("Trade").
 function B.ChannelLabel()
     local c = S().adChannel or "Trade"
-    return BUILTIN[c] or c
+    return BUILTIN[c] or TG.Channels.NiceName(c)
 end
 
 -- The ads you've written (numbered as in Settings).
@@ -169,7 +174,7 @@ function B:Post(i)
     else
         local id = tonumber((GetChannelName(c))) or 0
         if id == 0 then
-            TG:Print("You're not in the channel " .. c .. " right now. Choose another one next to the ad.")
+            TG:Print("You're not in the channel " .. B.ChannelLabel() .. " right now. Choose another one next to the ad.")
             return
         end
         send(text, "CHANNEL", nil, id)
@@ -214,11 +219,11 @@ function B:SaveAd(text, name)
                 hasEditBox = true,
                 maxLetters = 32,
                 OnShow = function(self, data)
-                    local box = self.editBox or self.EditBox
+                    local box = TG.PopupBox(self)
                     if box then box:SetText(B.PlainAd(data or self.data, 28)); box:HighlightText() end
                 end,
                 OnAccept = function(self, data)
-                    local box = self.editBox or self.EditBox
+                    local box = TG.PopupBox(self)
                     B:SaveAd(data or self.data, box and box:GetText() or "")
                 end,
                 EditBoxOnEnterPressed = function(box)
@@ -329,7 +334,7 @@ function B:ChannelOptions()
         local name = list[i + 1]
         if type(name) == "string" and not TG.Groups.IsTelegnomeChannel(name) then
             local n = name:match("^(.-) %- ") or name
-            out[#out + 1] = { id = n, label = n }
+            out[#out + 1] = { id = n, label = TG.Channels.NiceName(n) }
         end
     end
     return out
